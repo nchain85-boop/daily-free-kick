@@ -1,6 +1,8 @@
 // Progression: XP and levels, lifetime stats, achievements and unlockable
 // cosmetics. Pure logic on the save object; no DOM here.
 
+import { weekKeys, weekStartKey } from './daily.js';
+
 export const BALLS = [
   { id: 'classic', name: 'Classic', base: '#ffffff', panel: '#111827', unlock: { level: 1 } },
   { id: 'midnight', name: 'Midnight', base: '#1e293b', panel: '#38bdf8', unlock: { level: 2 } },
@@ -9,6 +11,7 @@ export const BALLS = [
   { id: 'ruby', name: 'Ruby', base: '#fb7185', panel: '#4c0519', unlock: { level: 9 } },
   { id: 'golden', name: 'Golden', base: '#fcd34d', panel: '#92400e', glow: '#fbbf24', unlock: { ach: 'perfect' } },
   { id: 'inferno', name: 'Inferno', base: '#f97316', panel: '#450a0a', glow: '#f97316', unlock: { ach: 'streak7' } },
+  { id: 'silverware', name: 'Silverware', base: '#e2e8f0', panel: '#b45309', glow: '#f8fafc', seams: true, unlock: { ach: 'cup1' } },
 ];
 
 export const TRAILS = [
@@ -33,6 +36,7 @@ export const KITS = [
   { id: 'claret', name: 'Claret & Blue', shirt: '#7f1d3f', sleeve: '#7dd3fc', shorts: '#f8fafc', socks: '#7f1d3f', trim: '#f8fafc', unlock: { level: 4 } },
   { id: 'tangerine', name: 'Tangerine', shirt: '#f97316', sleeve: '#111827', shorts: '#111827', socks: '#f97316', trim: '#111827', unlock: { level: 6 } },
   { id: 'blackout', name: 'Blackout', shirt: '#0b0f19', sleeve: '#0b0f19', shorts: '#0b0f19', socks: '#fbbf24', trim: '#fbbf24', unlock: { level: 10 } },
+  { id: 'champions', name: 'Champions', shirt: '#f8fafc', sleeve: '#fbbf24', shorts: '#fbbf24', socks: '#f8fafc', trim: '#b45309', unlock: { ach: 'cupgold' } },
   { id: 'legend', name: 'Legend', shirt: '#fbbf24', sleeve: '#fbbf24', shorts: '#f8fafc', socks: '#fbbf24', trim: '#0b0f19', unlock: { ach: 'showdown' } },
 ];
 
@@ -55,6 +59,8 @@ export const ACHIEVEMENTS = [
   { id: 'topbins10', icon: '🖼️', name: 'Picture Frame', desc: 'Score 10 top-corner goals.', test: (P) => P.topBins >= 10 },
   { id: 'practice50', icon: '🏋️', name: 'Training Ground', desc: 'Score 50 goals in practice.', test: (P) => P.practiceGoals >= 50 },
   { id: 'goals100', icon: '💯', name: 'Centurion', desc: 'Score 100 goals in total.', test: (P) => P.goals >= 100 },
+  { id: 'cup1', icon: '🏆', name: 'Cup Run', desc: 'Finish all 7 dailies in one week.', test: (P) => P.cupsWon >= 1 },
+  { id: 'cupgold', icon: '🥇', name: 'Golden Week', desc: 'Score 3000+ in one Weekly Cup.', test: (P) => P.bestWeek >= 3000 },
   { id: 'keeper10', icon: '🧤', name: 'Keeper Killer', desc: 'Score 10 in a row in Beat the Keeper.', test: (P) => P.keeperBest >= 10 },
   { id: 'targets1000', icon: '🎯', name: 'Sharpshooter', desc: 'Score 1000 in Target Practice.', test: (P) => P.targetsBest >= 1000 },
 ];
@@ -64,6 +70,7 @@ const LIFETIME = {
   woodwork: 0, saves: 0, blocks: 0, misses: 0, practiceKicks: 0, practiceGoals: 0,
   dailyDone: 0, perfect: 0, showdowns: 0, bestDaily: 0, dist: [0, 0, 0, 0, 0, 0],
   keeperBest: 0, targetsBest: 0, keeperRuns: 0, targetRuns: 0,
+  cupsWon: 0, bestWeek: 0, lastCup: '',
 };
 
 export function ensureProgress(save) {
@@ -127,7 +134,32 @@ function checkAchievements(save, ev) {
  * Apply one finished kick (and, when it completes a daily, the day).
  * Returns what the player earned: { xp, levelUp, achievements, items }.
  */
-export function applyKick(save, { mode, outcome, kickIndex, dayResults, dayDone }) {
+export const MEDALS = [
+  { id: 'bronze', name: 'Bronze', at: 1000, icon: '🥉' },
+  { id: 'silver', name: 'Silver', at: 2000, icon: '🥈' },
+  { id: 'gold', name: 'Gold', at: 3000, icon: '🥇' },
+];
+
+/** The Weekly Cup for the week containing dayKey (Monday to Sunday, UTC). */
+export function weekSummary(save, dayKey) {
+  const days = weekKeys(dayKey).map((key) => {
+    const d = save.days[key];
+    return {
+      key,
+      score: d ? d.score : 0,
+      done: !!(d && d.completed),
+      today: key === dayKey,
+      future: key > dayKey,
+    };
+  });
+  const total = days.reduce((s, d) => s + (d.done ? d.score : 0), 0);
+  const done = days.filter((d) => d.done).length;
+  const medal = [...MEDALS].reverse().find((m) => total >= m.at) || null;
+  const next = MEDALS.find((m) => total < m.at) || null;
+  return { week: weekStartKey(dayKey), days, total, done, complete: done === 7, medal, next };
+}
+
+export function applyKick(save, { mode, outcome, kickIndex, dayResults, dayDone, dayKey }) {
   const prog = ensureProgress(save);
   const P = prog.stats;
   const before = new Set(ALL_ITEMS().filter((i) => isUnlocked(save, i)).map((i) => `${i.kind}:${i.id}`));
@@ -173,11 +205,22 @@ export function applyKick(save, { mode, outcome, kickIndex, dayResults, dayDone 
     P.bestDaily = Math.max(P.bestDaily, score);
     prog.xp += 50; // completion bonus
   }
+  let cup = null;
+  if (dayDone && dayKey) {
+    const wk = weekSummary(save, dayKey);
+    P.bestWeek = Math.max(P.bestWeek, wk.total);
+    if (wk.complete && P.lastCup !== wk.week) {
+      P.lastCup = wk.week;
+      P.cupsWon++;
+      prog.xp += 250; // lifting the cup
+      cup = wk;
+    }
+  }
 
   const achievements = checkAchievements(save, { runOfGoals });
   const lvlAfter = levelInfo(prog.xp).level;
   const items = ALL_ITEMS().filter((i) => isUnlocked(save, i) && !before.has(`${i.kind}:${i.id}`));
-  return { xp, levelUp: lvlAfter > lvlBefore ? lvlAfter : null, achievements, items };
+  return { xp, levelUp: lvlAfter > lvlBefore ? lvlAfter : null, achievements, items, cup };
 }
 
 /** Re-check streak achievements after the streak changes. */

@@ -29,3 +29,22 @@ export function formatCountdown(ms) {
   const m = mins % 60;
   return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`;
 }
+
+/** Monday (UTC) of the week containing key. Weeks run Monday to Sunday. */
+export function weekStartKey(key) {
+  const ms = keyToMs(key);
+  const dow = (new Date(ms).getUTCDay() + 6) % 7; // 0 = Monday
+  return utcDayKey(new Date(ms - dow * DAY_MS));
+}
+
+/** The seven day keys of key's week, Monday first. */
+export function weekKeys(key) {
+  const start = keyToMs(weekStartKey(key));
+  return Array.from({ length: 7 }, (_, i) => utcDayKey(new Date(start + i * DAY_MS)));
+}
+
+/** Milliseconds until the next Monday 00:00 UTC. */
+export function msUntilNextWeek(now = Date.now()) {
+  const key = utcDayKey(new Date(now));
+  return keyToMs(weekStartKey(key)) + 7 * DAY_MS - now;
+}

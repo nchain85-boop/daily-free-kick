@@ -11,8 +11,8 @@ import { drawScene } from './render.js';
 import { Sound, vibrate } from './audio.js';
 import { loadSave, persist, currentStreak, completeDay } from './storage.js';
 import { clamp } from './rng.js';
-import { ensureProgress, applyKick, checkStreaks, equipped, finishChallenge } from './progress.js';
-import { renderLevel, renderStats, renderAchievements, renderLocker } from './sheets.js';
+import { ensureProgress, applyKick, checkStreaks, equipped, finishChallenge, weekSummary } from './progress.js';
+import { renderLevel, renderStats, renderAchievements, renderLocker, renderCup } from './sheets.js';
 import { initPWA } from './pwa.js';
 import { renderShareCard, canvasToFile, compactPath } from './sharecard.js';
 import { createKicker, startRunUp, snapToStrike, setKickerMood, updateKicker, kickerView } from './kicker.js';
@@ -371,7 +371,7 @@ function onOutcome(o) {
     rec.pending = false;
     const dayDone = finishDayIfDone(rec);
     reward(applyKick(save, {
-      mode: 'daily', outcome: o, kickIndex: G.results.length - 1, dayResults: G.results, dayDone,
+      mode: 'daily', outcome: o, kickIndex: G.results.length - 1, dayResults: G.results, dayDone, dayKey: G.dayKey,
     }), dayDone ? checkStreaks(save) : []);
     persist(save);
   } else {
@@ -494,6 +494,10 @@ function reward(res, extraAch) {
   const achs = [...res.achievements, ...extraAch];
   // Let the goal callout breathe before the toasts start.
   setTimeout(() => {
+    if (res.cup) {
+      notify(`🏆 Weekly Cup lifted! ${res.cup.total} pts this week`);
+      Sound.levelUp();
+    }
     if (res.levelUp) {
       notify(`⬆️ Level ${res.levelUp}!`);
       Sound.levelUp();
@@ -1116,6 +1120,7 @@ function openCard() {
     li.append(left, right);
     list.appendChild(li);
   }
+  renderCup($('card-cup'), save, key);
   $('card-next').textContent = `Next daily in ${formatCountdown(msUntilNextDay())} · resets at midnight UTC`;
   $('btn-share').disabled = !results.length;
   openSheet('card');
@@ -1160,6 +1165,8 @@ function dailyCardOpts() {
   const streak = currentStreak(save, G.dayKey);
   const chips = [`${goals}/${DAILY_KICKS} goals`];
   if (streak > 1) chips.push(`🔥 ${streak} days`);
+  const wk = weekSummary(save, G.dayKey);
+  if (wk.done > 1) chips.push(`${wk.medal ? wk.medal.icon : '🏆'} ${wk.total} this week`);
   const date = new Date(`${G.dayKey}T12:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   return {
     eyebrow: `Daily Free Kick · ${date}`,

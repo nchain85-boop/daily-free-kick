@@ -1,10 +1,10 @@
 // Stats, badges and locker sheets.
 import {
-  ACHIEVEMENTS, BALLS, KITS, TRAILS, STADIUMS, levelInfo, xpForLevel, isUnlocked, unlockText, ensureProgress,
+  ACHIEVEMENTS, BALLS, KITS, TRAILS, STADIUMS, MEDALS, weekSummary, levelInfo, xpForLevel, isUnlocked, unlockText, ensureProgress,
 } from './progress.js';
 import { drawBallPreview, drawKitPreview, THEMES } from './render.js';
 import { currentStreak } from './storage.js';
-import { utcDayKey, previousDayKey } from './daily.js';
+import { utcDayKey, previousDayKey, msUntilNextWeek, formatCountdown } from './daily.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -72,7 +72,9 @@ export function renderStats(save) {
       <span>🐍 ${P.underWall} under the wall</span>
       <span>🌟 ${P.perfect} perfect days</span>
     </div>
-    <p class="fine">Practice: ${P.practiceGoals} goals from ${P.practiceKicks} kicks</p>`;
+    <p class="fine">Practice: ${P.practiceGoals} goals from ${P.practiceKicks} kicks</p>
+    <p class="fine">Beat the Keeper best: ${P.keeperBest} · Target Practice best: ${P.targetsBest}</p>
+    <p class="fine">Weekly Cups won: ${P.cupsWon} · Best week: ${P.bestWeek} pts</p>`;
 }
 
 export function renderAchievements(save) {
@@ -144,3 +146,26 @@ export function renderLocker(save, onEquip) {
 }
 
 export { xpForLevel };
+
+const DOW = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+/** The Weekly Cup panel: seven days, running total and medal progress. */
+export function renderCup(el, save, dayKey) {
+  const wk = weekSummary(save, dayKey);
+  const top = MEDALS[MEDALS.length - 1].at;
+  const days = wk.days.map((d, i) => {
+    const cls = d.done ? 'done' : d.today ? 'today' : d.future ? 'future' : 'missed';
+    const val = d.done ? d.score : d.today ? '•' : d.future ? '' : '–';
+    return `<div class="cup-day ${cls}"><small>${DOW[i]}</small><b>${val}</b></div>`;
+  }).join('');
+  const marks = MEDALS.map((m) => `<i class="mark${wk.total >= m.at ? ' got' : ''}" style="left:${(100 * m.at) / top}%" title="${m.name} ${m.at}">${m.icon}</i>`).join('');
+  const status = wk.complete
+    ? '🏆 Cup lifted! All seven dailies done.'
+    : `${7 - wk.done} more ${7 - wk.done === 1 ? 'daily' : 'dailies'} to lift the cup${wk.next ? ` · ${wk.next.at - wk.total} pts to ${wk.next.name}` : ''}`;
+  const left = formatCountdown(msUntilNextWeek()).replace(/^(\d+)h/, (m, h) => (h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : m));
+  el.innerHTML = `
+    <div class="cup-head"><b>${wk.medal ? `${wk.medal.icon} ` : ''}Weekly Cup</b><span>${wk.total} pts</span></div>
+    <div class="cup-days">${days}</div>
+    <div class="cup-bar"><div style="width:${Math.min(100, (100 * wk.total) / top)}%"></div>${marks}</div>
+    <p class="cup-note">${status}<br><span>New cup in ${left} · Mondays, midnight UTC</span></p>`;
+}

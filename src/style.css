@@ -1264,3 +1264,101 @@ body:has(.backdrop:not([hidden])) .toast {
   color: #fb7185;
   border-color: #fb7185;
 }
+
+.cup {
+  margin: 12px 0 4px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: linear-gradient(160deg, rgba(251, 191, 36, 0.1), rgba(255, 255, 255, 0.02));
+}
+
+.cup-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 10px;
+}
+
+.cup-head span {
+  font-weight: 800;
+  color: #fbbf24;
+}
+
+.cup-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.cup-day {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 6px 0;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  font-variant-numeric: tabular-nums;
+}
+
+.cup-day small {
+  font-size: 10px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.cup-day b {
+  font-size: 12px;
+  min-height: 16px;
+}
+
+.cup-day.done {
+  background: rgba(56, 242, 157, 0.16);
+}
+
+.cup-day.today {
+  outline: 1px solid var(--accent);
+}
+
+.cup-day.missed b {
+  color: #475569;
+}
+
+.cup-bar {
+  position: relative;
+  height: 8px;
+  margin: 30px 10px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cup-bar > div {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #b45309, #fbbf24);
+}
+
+.cup-bar .mark {
+  position: absolute;
+  bottom: 12px;
+  transform: translateX(-50%);
+  font-style: normal;
+  font-size: 15px;
+  line-height: 1;
+  filter: grayscale(1) opacity(0.45);
+}
+
+.cup-bar .mark.got {
+  filter: none;
+}
+
+.cup-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.cup-note span {
+  color: var(--muted);
+}

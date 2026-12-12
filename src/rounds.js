@@ -43,8 +43,8 @@ const KITS = [
   { shirt: '#0f766e', shorts: '#f8fafc' },
 ];
 
-export function buildRound(rng, tierIndex, index) {
-  const T = TIERS[tierIndex];
+export function buildRound(rng, tierIndex, index, custom) {
+  const T = custom || TIERS[tierIndex];
   const dist = range(rng, ...T.distance);
   const bx = clamp(range(rng, ...T.lateral), -dist * 0.55, dist * 0.55);
   const bz = Math.sqrt(dist * dist - bx * bx);
@@ -105,6 +105,41 @@ export function buildRound(rng, tierIndex, index) {
 
 export function dailyRounds(dayKey) {
   return TIERS.map((_, i) => buildRound(rngFrom(`dfk:${dayKey}:${i}`), i, i));
+}
+
+/**
+ * Beat the Keeper: no wall, sudden death. Each goal pushes the ball further
+ * out and wider and sharpens the keeper.
+ */
+export function keeperRound(seed, n) {
+  const rng = mulberry32(seed);
+  const T = {
+    title: 'Beat the Keeper',
+    desc: 'No wall. Keep scoring.',
+    wall: 0,
+    distance: [Math.min(16 + n * 0.45, 26), Math.min(19 + n * 0.5, 30)],
+    lateral: [-Math.min(3 + n * 0.35, 9), Math.min(3 + n * 0.35, 9)],
+    wind: [0, Math.min(n * 0.25, 4)],
+    keeper: Math.min(0.3 + n * 0.035, 1),
+    jumpChance: 0,
+  };
+  return { ...buildRound(rng, -1, n, T), mode: 'keeper' };
+}
+
+/** Target Practice: an empty goal with a target to hit. */
+export function targetRound(seed, n) {
+  const rng = mulberry32(seed);
+  const T = {
+    title: 'Target Practice', desc: 'Hit the target.', wall: 0,
+    distance: [17, 23], lateral: [-6, 6], wind: [0, 1.2], keeper: 0, jumpChance: 0,
+  };
+  const round = buildRound(rng, -1, n, T);
+  // Targets shrink as the run goes on and favour the corners.
+  const r = Math.max(0.42, 0.75 - n * 0.02);
+  const corner = rng() < 0.6;
+  const x = corner ? sign(rng) * range(rng, 2.0, GOAL_HALF_W - r - 0.1) : range(rng, -2.4, 2.4);
+  const y = corner ? range(rng, 1.4, 2.44 - r - 0.08) : range(rng, r + 0.15, 2.44 - r - 0.08);
+  return { ...round, mode: 'targets', noKeeper: true, target: { x, y, r } };
 }
 
 /** A random practice kick. Tier 1-4 so there is always a wall to beat. */

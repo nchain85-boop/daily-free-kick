@@ -77,7 +77,7 @@ export function stepShot(S, dt) {
   const R = S.round;
   S.t += dt;
 
-  updateKeeper(S.keeper, S.t, b, dt);
+  if (!R.noKeeper) updateKeeper(S.keeper, S.t, b, dt);
 
   if (S.caught) {
     const p = keeperPose(S.keeper);
@@ -117,7 +117,7 @@ export function stepShot(S, dt) {
   }
 
   // Goalkeeper
-  if (!S.crossed) {
+  if (!S.crossed && !R.noKeeper) {
     const res = collideKeeper(S.keeper, b);
     if (res) {
       S.touches.keeper = true;

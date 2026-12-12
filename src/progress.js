@@ -55,12 +55,15 @@ export const ACHIEVEMENTS = [
   { id: 'topbins10', icon: '🖼️', name: 'Picture Frame', desc: 'Score 10 top-corner goals.', test: (P) => P.topBins >= 10 },
   { id: 'practice50', icon: '🏋️', name: 'Training Ground', desc: 'Score 50 goals in practice.', test: (P) => P.practiceGoals >= 50 },
   { id: 'goals100', icon: '💯', name: 'Centurion', desc: 'Score 100 goals in total.', test: (P) => P.goals >= 100 },
+  { id: 'keeper10', icon: '🧤', name: 'Keeper Killer', desc: 'Score 10 in a row in Beat the Keeper.', test: (P) => P.keeperBest >= 10 },
+  { id: 'targets1000', icon: '🎯', name: 'Sharpshooter', desc: 'Score 1000 in Target Practice.', test: (P) => P.targetsBest >= 1000 },
 ];
 
 const LIFETIME = {
   kicks: 0, goals: 0, topBins: 0, bananas: 0, rockets: 0, postIns: 0, underWall: 0,
   woodwork: 0, saves: 0, blocks: 0, misses: 0, practiceKicks: 0, practiceGoals: 0,
   dailyDone: 0, perfect: 0, showdowns: 0, bestDaily: 0, dist: [0, 0, 0, 0, 0, 0],
+  keeperBest: 0, targetsBest: 0, keeperRuns: 0, targetRuns: 0,
 };
 
 export function ensureProgress(save) {
@@ -149,8 +152,8 @@ export function applyKick(save, { mode, outcome, kickIndex, dayResults, dayDone 
   if (outcome.kind === 'MISS') P.misses++;
   if (mode === 'daily' && goal && kickIndex === 4) P.showdowns++;
 
-  // Practice earns half XP so the daily stays the main event.
-  const xp = Math.round(outcome.pts * (mode === 'practice' ? 0.5 : 1)) + (mode === 'daily' ? 10 : 2);
+  // Practice and challenges earn half XP so the daily stays the main event.
+  const xp = Math.round(outcome.pts * (mode === 'daily' ? 1 : 0.5)) + (mode === 'daily' ? 10 : 2);
   prog.xp += xp;
 
   let runOfGoals = 0;
@@ -189,4 +192,15 @@ export function equipped(save) {
   return {
     ball: pick(BALLS, e.ball), trail: pick(TRAILS, e.trail), stadium: pick(STADIUMS, e.stadium), kit: pick(KITS, e.kit),
   };
+}
+
+/** Record the end of a challenge run. mode: 'keeper' | 'targets'. */
+export function finishChallenge(save, mode, score) {
+  const P = ensureProgress(save).stats;
+  const key = mode === 'keeper' ? 'keeperBest' : 'targetsBest';
+  const prev = P[key];
+  P[key] = Math.max(prev, score);
+  if (mode === 'keeper') P.keeperRuns++;
+  else P.targetRuns++;
+  return { best: P[key], newBest: score > prev && score > 0, achievements: checkAchievements(save, null) };
 }

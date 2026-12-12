@@ -28,7 +28,7 @@
           <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
         </button>
         <div class="hud-right">
-          <div class="chip score"><small>PTS</small><b id="score">0</b></div>
+          <div class="chip score"><small id="score-label">PTS</small><b id="score">0</b></div>
           <button class="chip icon" id="btn-card" aria-label="Scorecard">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>
           </button>
@@ -82,9 +82,11 @@
           <button class="tile" id="btn-achs"><span>🏆</span>Badges <small id="ach-count">0/18</small></button>
           <button class="tile" id="btn-locker"><span>🎨</span>Locker</button>
         </div>
-        <div class="seg" role="tablist">
-          <button id="mode-daily" role="tab">Daily 5</button>
-          <button id="mode-practice" role="tab">Practice</button>
+        <div class="modes">
+          <button class="mode" id="mode-daily"><b>Daily 5</b><small>Same five kicks for everyone</small></button>
+          <button class="mode" id="mode-practice"><b>Practice</b><small>Endless random free kicks</small></button>
+          <button class="mode" id="mode-keeper"><b>Beat the Keeper</b><small id="best-keeper">Sudden death</small></button>
+          <button class="mode" id="mode-targets"><b>Target Practice</b><small id="best-targets">60 seconds</small></button>
         </div>
         <div class="toggles">
           <label class="toggle"><span>Sound</span><input type="checkbox" id="opt-sound" /><i></i></label>
@@ -103,6 +105,29 @@
           <button class="btn primary" id="btn-install">Install</button>
         </div>
         <p class="fine">New daily kicks at midnight UTC. Everyone gets the same five.</p>
+      </div>
+    </div>
+
+    <!-- Challenge over -->
+    <div class="backdrop" id="over" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="over-title">
+        <div class="sheet-head">
+          <div>
+            <div class="eyebrow" id="over-eyebrow">Full time</div>
+            <h2 id="over-title">Beat the Keeper</h2>
+          </div>
+          <button class="close" data-close aria-label="Close">✕</button>
+        </div>
+        <div class="over-score">
+          <b id="over-big">0</b>
+          <small id="over-unit">goals</small>
+          <span class="over-best" id="over-best">Best 0</span>
+        </div>
+        <p class="fine" id="over-note"></p>
+        <div class="menu-actions">
+          <button class="btn ghost" id="btn-over-share">Share</button>
+          <button class="btn primary" id="btn-again">Play again</button>
+        </div>
       </div>
     </div>
 

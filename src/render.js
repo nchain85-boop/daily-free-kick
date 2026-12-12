@@ -519,6 +519,41 @@ function drawKeeper(ctx, cam, keeper, env) {
   drawFigure(ctx, cam, f.pose, f.at, f.theta, KEEPER_LOOK);
 }
 
+/** Target rings hanging in the goal mouth (Target Practice). */
+function drawTarget(ctx, cam, tg, view) {
+  const ring = (r) => {
+    const pts = [];
+    for (let i = 0; i <= 32; i++) {
+      const a = (i / 32) * Math.PI * 2;
+      const p = project(cam, tg.x + Math.cos(a) * r, tg.y + Math.sin(a) * r, -0.05);
+      if (!p) return null;
+      pts.push(p);
+    }
+    return pts;
+  };
+  const path = (pts) => {
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.closePath();
+  };
+  const pulse = 1 + Math.sin(view.time * 5) * 0.04;
+  const hit = tg.hit;
+  const outer = ring(tg.r * pulse);
+  const inner = ring(tg.r * 0.45 * pulse);
+  if (!outer || !inner) return;
+  ctx.save();
+  path(outer);
+  ctx.fillStyle = hit ? 'rgba(56,242,157,0.45)' : 'rgba(251,191,36,0.22)';
+  ctx.fill();
+  ctx.lineWidth = Math.max(2, (outer[0].s || 1) * 0.06);
+  ctx.strokeStyle = hit ? '#38f29d' : '#fbbf24';
+  ctx.stroke();
+  path(inner);
+  ctx.fillStyle = hit ? '#38f29d' : 'rgba(251,191,36,0.7)';
+  ctx.fill();
+  ctx.restore();
+}
+
 function kickerLook(kit) {
   return {
     shirt: kit.shirt, sleeve: kit.sleeve, shorts: kit.shorts, socks: kit.socks, boots: '#0b0f19',
@@ -775,7 +810,7 @@ export function drawScene(ctx, view) {
   const jy = t !== null ? wallJumpY(round, t) : 0;
 
   // Shadows first (they lie on the grass under everything).
-  shadow(ctx, cam, keeper.hipX, KEEPER_Z, keeper.hipY < 0.5 ? 0.9 : 0.45, 0.3);
+  if (!round.noKeeper) shadow(ctx, cam, keeper.hipX, KEEPER_Z, keeper.hipY < 0.5 ? 0.9 : 0.45, 0.3);
   for (const p of round.wall.players) shadow(ctx, cam, p.x, p.z, 0.32 - jy * 0.15, 0.32);
   if (view.kicker) shadow(ctx, cam, view.kicker.at.x, view.kicker.at.z, 0.34, 0.3);
   const lift = Math.max(0, ball.y - BALL_R);
@@ -784,7 +819,10 @@ export function drawScene(ctx, view) {
   // Depth-sorted actors.
   const items = [];
   const depth = (x, z) => toCam(cam, x, 0, z)[2];
-  items.push({ d: depth(keeper.hipX, KEEPER_Z), draw: () => drawKeeper(ctx, cam, keeper, view.keeperEnv) });
+  if (!round.noKeeper) {
+    items.push({ d: depth(keeper.hipX, KEEPER_Z), draw: () => drawKeeper(ctx, cam, keeper, view.keeperEnv) });
+  }
+  if (round.target) items.push({ d: depth(0, 0) + 0.02, draw: () => drawTarget(ctx, cam, round.target, view) });
   const looks = wallLooks(round);
   round.wall.players.forEach((p, i) => {
     items.push({ d: depth(p.x, p.z), draw: () => drawDefender(ctx, cam, p, i, jy, looks[i], view) });

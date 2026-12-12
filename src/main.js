@@ -1,7 +1,7 @@
 import './style.css';
 import { AIM_GAIN, SIM_DT, GOAL_H, KEEPER_Z } from './constants.js';
 import { utcDayKey, dayNumber, msUntilNextDay, formatCountdown } from './daily.js';
-import { dailyRounds, practiceRound } from './rounds.js';
+import { dailyRounds, practiceRound, keeperRound, targetRound } from './rounds.js';
 import { makeBall } from './physics.js';
 import { analyzeSwipe, computeLaunch } from './aim.js';
 import { createKeeper, idleKeeper, animateKeeper } from './keeper.js';
@@ -11,7 +11,7 @@ import { drawScene } from './render.js';
 import { Sound, vibrate } from './audio.js';
 import { loadSave, persist, currentStreak, completeDay } from './storage.js';
 import { clamp } from './rng.js';
-import { ensureProgress, applyKick, checkStreaks, equipped } from './progress.js';
+import { ensureProgress, applyKick, checkStreaks, equipped, finishChallenge } from './progress.js';
 import { renderLevel, renderStats, renderAchievements, renderLocker } from './sheets.js';
 import { initPWA } from './pwa.js';
 import { renderShareCard, canvasToFile, compactPath } from './sharecard.js';
@@ -21,6 +21,8 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('game');
 const ctx = canvas.getContext('2d');
 const DAILY_KICKS = 5;
+const TARGET_TIME = 60;
+const CHALLENGE = (m) => m === 'keeper' || m === 'targets';
 const EMOJI = { TOP: '🎯', GOAL: '⚽', WOODWORK: '🟨', SAVED: '🧤', BLOCKED: '🧱', MISS: '⬜' };
 const finePointer = window.matchMedia('(pointer: fine)').matches;
 
@@ -57,6 +59,12 @@ const G = {
   mood: null, // keeper reaction
   rec: [], // frames recorded for the replay
   replay: null,
+  // Challenge modes
+  kicks: 0,
+  timeLeft: TARGET_TIME,
+  timerOn: false,
+  over: false,
+  chShots: [],
 };
 
 let W = 0;
@@ -127,6 +135,23 @@ function nextPracticeRound() {
   setupKick(practiceRound(practiceSeed, G.practiceKicks));
 }
 
+function loadChallenge(mode) {
+  G.mode = mode;
+  G.results = [];
+  G.score = 0;
+  G.kicks = 0;
+  G.over = false;
+  G.chShots = [];
+  G.timeLeft = TARGET_TIME;
+  G.timerOn = false;
+  nextChallengeRound();
+}
+
+function nextChallengeRound() {
+  practiceSeed = (practiceSeed * 1664525 + 1013904223) >>> 0;
+  setupKick(G.mode === 'keeper' ? keeperRound(practiceSeed, G.kicks) : targetRound(practiceSeed, G.kicks));
+}
+
 function setupKick(round) {
   G.round = round;
   G.cam = makeCamera(round, W, H);
@@ -146,7 +171,7 @@ function setupKick(round) {
   document.body.classList.remove('replaying');
   $('actions').hidden = true;
   $('banner').classList.remove('hide');
-  const firstKick = G.mode === 'daily' ? G.results.length === 0 : G.practiceKicks === 0;
+  const firstKick = G.mode === 'daily' ? G.results.length === 0 : G.mode === 'practice' ? G.practiceKicks === 0 : G.kicks === 0;
   $('hint').classList.toggle('hide', !firstKick);
   renderHud();
 }
@@ -176,7 +201,11 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (G.phase === 'result') {
-    if (G.mode === 'daily') advance();
+    if (G.mode === 'daily' || CHALLENGE(G.mode)) advance();
+    return;
+  }
+  if (G.phase === 'done' && CHALLENGE(G.mode)) {
+    openSheet('over');
     return;
   }
   if (G.phase !== 'aim' || G.aim) return;
@@ -232,6 +261,8 @@ function shoot(s) {
 /** The swipe decides the shot; the kicker runs up and strikes it. */
 function runUp(target, power, curl) {
   if (G.phase !== 'aim') return;
+  if (G.mode === 'targets' && G.timeLeft <= 0) return;
+  if (G.mode === 'targets') G.timerOn = true;
   G.phase = 'runup';
   hideAimUi();
   markPending();
@@ -271,7 +302,25 @@ function hideAimUi() {
 
 // ---------------------------------------------------------------- results
 
+/** Target Practice scoring: how close to the target the ball went in. */
+function targetResult(o) {
+  const tg = G.round.target;
+  const c = G.shot.crossed;
+  if (o.kind !== 'GOAL' || !c) return { ...o, pts: 0, bonuses: [] };
+  const d = Math.hypot(c.x - tg.x, c.y - tg.y);
+  if (d <= tg.r * 0.45 + 0.11) {
+    tg.hit = true;
+    return { ...o, label: 'BULLSEYE!', pts: 150, bonuses: [] };
+  }
+  if (d <= tg.r + 0.11) {
+    tg.hit = true;
+    return { ...o, label: 'ON TARGET!', pts: 100, bonuses: [] };
+  }
+  return { ...o, label: 'OFF TARGET', pts: 20, bonuses: [] };
+}
+
 function onOutcome(o) {
+  if (G.mode === 'targets') o = targetResult(o);
   G.phase = 'result';
   G.resultTimer = o.kind === 'GOAL' ? 2.4 : 1.9;
   const goal = o.kind === 'GOAL';
@@ -282,13 +331,14 @@ function onOutcome(o) {
   showCallout(o.label, color, subs);
 
   G.mood = goal ? 'sad' : o.kind === 'SAVED' ? 'happy' : null;
-  setKickerMood(G.kicker, goal ? (o.top ? 'top' : 'goal') : o.kind === 'BLOCKED' ? null : 'near');
+  if (G.mode === 'targets') setKickerMood(G.kicker, o.pts >= 100 ? 'pump' : goal ? null : 'near');
+  else setKickerMood(G.kicker, goal ? (o.top ? 'top' : 'goal') : o.kind === 'BLOCKED' ? null : 'near');
   G.excite = goal ? 1 : o.near || o.kind === 'WOODWORK' || o.kind === 'SAVED' ? 0.45 : 0.1;
   if (goal) {
     G.cam.zoom = 1.05;
     Sound.goal(o.top);
     vibrate([20, 40, 60], save.settings.haptics);
-    burstConfetti();
+    if (G.mode !== 'targets' || o.pts >= 150) burstConfetti();
   } else if (o.near || o.kind === 'WOODWORK') {
     Sound.ooh();
   } else if (o.kind === 'MISS') {
@@ -299,7 +349,20 @@ function onOutcome(o) {
     kind: o.kind, label: o.label, pts: o.pts, bonuses: o.bonuses, top: !!o.top, title: G.round.title,
     path: shotPath(),
   };
-  if (G.mode === 'daily') {
+  if (CHALLENGE(G.mode)) {
+    G.kicks++;
+    G.chShots.push({ kind: entry.kind, label: entry.label, pts: entry.pts, path: entry.path, n: G.kicks });
+    if (G.mode === 'keeper') {
+      if (goal) G.score++;
+      else G.over = true;
+      G.resultTimer = goal ? 1.5 : 1.8;
+    } else {
+      G.score += o.pts;
+      G.resultTimer = 0.9;
+    }
+    reward(applyKick(save, { mode: G.mode, outcome: o }), []);
+    persist(save);
+  } else if (G.mode === 'daily') {
     G.results.push(entry);
     G.score += o.pts;
     const rec = save.days[G.dayKey] || (save.days[G.dayKey] = { results: [], score: 0, completed: false });
@@ -353,7 +416,7 @@ function finishDayIfDone(rec) {
 function advance() {
   if (G.phase !== 'result') return;
   hideCallout();
-  if (G.shot && G.shot.outcome && G.shot.outcome.kind === 'GOAL' && !G.replay) {
+  if (!CHALLENGE(G.mode) && G.shot && G.shot.outcome && G.shot.outcome.kind === 'GOAL' && !G.replay) {
     startReplay();
     return;
   }
@@ -361,6 +424,11 @@ function advance() {
 }
 
 function nextKick() {
+  if (CHALLENGE(G.mode)) {
+    if (G.over || (G.mode === 'targets' && G.timeLeft <= 0)) showOver();
+    else nextChallengeRound();
+    return;
+  }
   if (G.mode === 'daily') {
     if (utcDayKey() !== G.dayKey && G.results.length < DAILY_KICKS) {
       toast('New daily kicks are here!');
@@ -632,7 +700,13 @@ function frame(now) {
     placeCamera(G.cam);
   }
 
-  if (G.phase === 'result' && (G.mode === 'daily' || (G.shot && G.shot.outcome.kind === 'GOAL' && !G.replay))) {
+  if (G.mode === 'targets' && G.timerOn && G.phase !== 'done' && !sheetOpen()) {
+    G.timeLeft = Math.max(0, G.timeLeft - rdt);
+    if (G.timeLeft <= 0 && G.phase === 'aim') showOver();
+    renderTimer();
+  }
+
+  if (G.phase === 'result' && (G.mode === 'daily' || CHALLENGE(G.mode) || (G.shot && G.shot.outcome.kind === 'GOAL' && !G.replay))) {
     G.resultTimer -= rdt;
     if (G.resultTimer <= 0) advance();
   }
@@ -722,7 +796,31 @@ function windText(r) {
   return { text: `${Math.round(r.wind.speed * 2.237)} mph`, angle: (Math.atan2(wr, wf) * 180) / Math.PI };
 }
 
+function sheetOpen() {
+  return SHEETS.some((id) => !$(id).hidden);
+}
+
+let lastTimerText = '';
+function renderTimer() {
+  const el = $('timer');
+  if (!el) return;
+  const t = Math.ceil(G.timeLeft);
+  const text = `⏱ ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  if (text !== lastTimerText) {
+    el.textContent = text;
+    el.classList.toggle('low', G.timeLeft <= 10);
+    lastTimerText = text;
+  }
+}
+
+const MODE_NAMES = { practice: 'Practice', keeper: 'Beat the Keeper', targets: 'Target Practice' };
+
 function renderHud() {
+  if (CHALLENGE(G.mode)) {
+    renderChallengeHud();
+    return;
+  }
+  $('score-label').textContent = 'PTS';
   const daily = G.mode === 'daily';
   $('mode-title').textContent = daily ? `Daily #${dayNumber(G.dayKey)}` : 'Practice';
   $('mode-sub').textContent = daily
@@ -764,6 +862,83 @@ function renderHud() {
   $('btn-replay').hidden = G.mode !== 'practice';
 }
 
+function renderChallengeHud() {
+  const keeper = G.mode === 'keeper';
+  const P = save.progress.stats;
+  $('mode-title').textContent = MODE_NAMES[G.mode];
+  $('mode-sub').textContent = `Best ${keeper ? P.keeperBest : P.targetsBest}`;
+  $('score-label').textContent = keeper ? 'GOALS' : 'PTS';
+  $('score').textContent = String(G.score);
+  const dots = $('dots');
+  dots.classList.add('practice');
+  if (keeper) {
+    dots.innerHTML = `<span>Goal ${G.score + 1}</span>`;
+  } else {
+    dots.innerHTML = '<span class="timer" id="timer"></span>';
+    lastTimerText = '';
+    renderTimer();
+  }
+  const r = G.round;
+  if (r) {
+    $('kick-tag').textContent = keeper ? 'SUDDEN DEATH' : 'TARGETS';
+    $('kick-title').textContent = keeper ? `Keeper rating ${Math.round(r.keeper.agility * 100)}` : 'Hit the target';
+    $('kick-dist').textContent = `${Math.round(r.dist)} m`;
+    const w = windText(r);
+    $('wind-label').textContent = w.text;
+    $('wind-arrow').style.transform = `rotate(${w.angle}deg)`;
+    $('wind-arrow').style.opacity = r.wind.speed < 0.5 ? '0.35' : '1';
+    $('kick-wall').textContent = keeper ? 'No wall' : 'Empty net';
+  }
+  $('btn-retry').hidden = true;
+  $('btn-replay').hidden = true;
+}
+
+function showOver() {
+  if (G.phase === 'done') return;
+  G.phase = 'done';
+  hideAimUi();
+  hideCallout();
+  const keeper = G.mode === 'keeper';
+  const res = finishChallenge(save, G.mode, G.score);
+  persist(save);
+  reward({ xp: 0, levelUp: null, achievements: res.achievements, items: [] }, []);
+  $('over-eyebrow').textContent = keeper ? 'Game over' : "Time's up";
+  $('over-title').textContent = MODE_NAMES[G.mode];
+  $('over-big').textContent = String(G.score);
+  $('over-unit').textContent = keeper ? (G.score === 1 ? 'goal in a row' : 'goals in a row') : 'points';
+  const best = $('over-best');
+  best.textContent = res.newBest ? '★ New best!' : `Best ${res.best}`;
+  best.classList.toggle('new', res.newBest);
+  const hits = G.chShots.filter((s) => s.pts >= 100).length;
+  $('over-note').textContent = keeper
+    ? 'Every goal pushes the ball further out and sharpens the keeper.'
+    : `${hits} target${hits === 1 ? '' : 's'} hit from ${G.kicks} kick${G.kicks === 1 ? '' : 's'}.`;
+  if (res.newBest) Sound.levelUp();
+  openSheet('over');
+}
+
+function challengeCardOpts() {
+  const keeper = G.mode === 'keeper';
+  return {
+    eyebrow: `Daily Free Kick · ${MODE_NAMES[G.mode]}`,
+    title: keeper ? 'Sudden death' : '60-second run',
+    big: G.score,
+    bigLabel: keeper ? 'GOALS IN A ROW' : 'POINTS',
+    chips: [keeper ? `Best ${save.progress.stats.keeperBest}` : `Best ${save.progress.stats.targetsBest}`],
+    shots: G.chShots,
+    footer: `${location.host}${location.pathname}`.replace(/\/$/, ''),
+  };
+}
+
+function challengeText() {
+  const keeper = G.mode === 'keeper';
+  return [
+    `Daily Free Kick · ${MODE_NAMES[G.mode]}`,
+    keeper ? `${G.score} goals in a row past the keeper 🧤` : `${G.score} points in 60 seconds 🎯`,
+    `${location.origin}${location.pathname}`,
+  ].join('\n');
+}
+
 let calloutTimer = 0;
 function showCallout(text, color, subs) {
   const el = $('callout');
@@ -796,7 +971,7 @@ function toast(msg) {
 
 // ---------------------------------------------------------------- sheets
 
-const SHEETS = ['menu', 'card', 'howto', 'stats', 'achs', 'locker', 'share'];
+const SHEETS = ['menu', 'card', 'howto', 'stats', 'achs', 'locker', 'share', 'over'];
 
 function openSheet(id) {
   for (const s of SHEETS) $(s).hidden = s !== id;
@@ -817,8 +992,10 @@ document.querySelectorAll('.backdrop').forEach((b) => {
 });
 
 function openMenu() {
-  $('mode-daily').classList.toggle('on', G.mode === 'daily');
-  $('mode-practice').classList.toggle('on', G.mode === 'practice');
+  for (const m of ['daily', 'practice', 'keeper', 'targets']) $(`mode-${m}`).classList.toggle('on', G.mode === m);
+  const P = save.progress.stats;
+  $('best-keeper').textContent = P.keeperBest ? `Sudden death · best ${P.keeperBest}` : 'Sudden death, no wall';
+  $('best-targets').textContent = P.targetsBest ? `60 seconds · best ${P.targetsBest}` : '60 seconds, empty net';
   $('opt-sound').checked = save.settings.sound;
   $('opt-haptics').checked = save.settings.haptics;
   $('opt-guide').checked = save.settings.guide;
@@ -843,7 +1020,7 @@ $('btn-locker').addEventListener('click', () => {
 });
 
 function canSwitch() {
-  if (G.mode === 'daily' && (G.phase === 'flight' || G.phase === 'runup')) {
+  if ((G.mode === 'daily' || CHALLENGE(G.mode)) && (G.phase === 'flight' || G.phase === 'runup')) {
     toast('Let this kick finish first');
     return false;
   }
@@ -864,6 +1041,20 @@ $('mode-practice').addEventListener('click', () => {
   hideCallout();
   loadPractice();
 });
+for (const m of ['keeper', 'targets']) {
+  $(`mode-${m}`).addEventListener('click', () => {
+    if (!canSwitch()) return;
+    closeSheets();
+    hideCallout();
+    loadChallenge(m);
+  });
+}
+$('btn-again').addEventListener('click', () => {
+  closeSheets();
+  loadChallenge(G.mode);
+});
+$('btn-over-share').addEventListener('click', () => openShare(challengeCardOpts(), challengeText()));
+
 $('btn-practice').addEventListener('click', () => {
   if (!canSwitch()) return;
   closeSheets();

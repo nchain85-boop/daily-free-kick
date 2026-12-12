@@ -181,6 +181,11 @@ export function updateKicker(k, dt, time) {
       const pose = r > 2.6 ? KP.crouch : blend(a[0], a[1], (stride + 1) / 2);
       k.pose = blend(from, pose, Math.min(1, dt * 10));
       k.y = r > 2.6 ? lerp(k.y, 0.7, Math.min(1, dt * 6)) : 0.95 + Math.abs(stride) * 0.04 * Math.min(1, sp);
+    } else if (k.mood === 'pump') {
+      // Quick fist pump on the spot (fast modes).
+      const up = { ...KP.stand, elR: [0.34, 0.8], hR: [0.3, 1.12] };
+      k.pose = blend(from, up, Math.min(1, dt * 12));
+      k.y = 0.95;
     } else if (k.mood === 'near') {
       k.pose = blend(from, KP.headhands, Math.min(1, dt * 6));
       k.theta = Math.sin(r * 2) * 0.05;

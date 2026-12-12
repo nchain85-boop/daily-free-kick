@@ -514,9 +514,16 @@ function wallLooks(round) {
   return looks;
 }
 
+const KEEPER_KITS = {
+  steady: KEEPER_LOOK,
+  gambler: { ...KEEPER_LOOK, shirt: '#ec4899', sleeve: '#db2777', arm: '#db2777', socks: '#ec4899' },
+  giant: { ...KEEPER_LOOK, shirt: '#22c55e', sleeve: '#16a34a', arm: '#16a34a', socks: '#22c55e', skin: '#8d5a3b' },
+  cat: { ...KEEPER_LOOK, shirt: '#f97316', sleeve: '#111827', arm: '#111827', socks: '#111827', skin: '#e0b48f' },
+};
+
 function drawKeeper(ctx, cam, keeper, env) {
   const f = keeperFigure(keeper, env);
-  drawFigure(ctx, cam, f.pose, f.at, f.theta, KEEPER_LOOK);
+  drawFigure(ctx, cam, f.pose, f.at, f.theta, KEEPER_KITS[keeper.type] || KEEPER_LOOK);
 }
 
 /** Target rings hanging in the goal mouth (Target Practice). */

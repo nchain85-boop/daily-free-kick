@@ -1398,3 +1398,29 @@ body:has(.backdrop:not([hidden])) .toast {
 body.replaying .commentary {
   opacity: 0;
 }
+
+.banner-keeper {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.banner-keeper b {
+  color: var(--text);
+}
+
+.banner-keeper:empty {
+  display: none;
+}
+
+.banner-keeper i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: 0;
+}

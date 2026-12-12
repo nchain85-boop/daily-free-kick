@@ -4,7 +4,7 @@ import { utcDayKey, dayNumber, msUntilNextDay, formatCountdown } from './daily.j
 import { dailyRounds, practiceRound, keeperRound, targetRound } from './rounds.js';
 import { makeBall } from './physics.js';
 import { analyzeSwipe, computeLaunch } from './aim.js';
-import { createKeeper, idleKeeper, animateKeeper } from './keeper.js';
+import { KEEPER_TYPES, createKeeper, idleKeeper, animateKeeper } from './keeper.js';
 import { createShot, stepShot, isDramatic } from './shot.js';
 import { makeCamera, makeLookCamera, aimCamera, placeCamera, project, unprojectToGoalPlane } from './camera.js';
 import { drawScene } from './render.js';
@@ -889,11 +889,24 @@ function renderHud() {
     const n = r.wall.players.length;
     $('kick-wall').textContent = n ? `${n}-man wall` : 'No wall';
   }
+  renderKeeperLine(r);
   $('hint-text').textContent = finePointer
     ? 'Drag from the ball toward the goal. Flick fast for power'
     : 'Swipe from the ball toward the goal';
   $('btn-retry').hidden = G.mode !== 'practice';
   $('btn-replay').hidden = G.mode !== 'practice';
+}
+
+function renderKeeperLine(r) {
+  const el = $('kick-keeper');
+  if (!r || r.noKeeper) {
+    el.innerHTML = '';
+    return;
+  }
+  const T = KEEPER_TYPES[r.keeper.type] || KEEPER_TYPES.steady;
+  el.innerHTML = `<i style="background:${T.color}"></i><b></b> · <span></span>`;
+  el.querySelector('b').textContent = T.name;
+  el.querySelector('span').textContent = T.blurb;
 }
 
 function renderChallengeHud() {
@@ -923,6 +936,7 @@ function renderChallengeHud() {
     $('wind-arrow').style.opacity = r.wind.speed < 0.5 ? '0.35' : '1';
     $('kick-wall').textContent = keeper ? 'No wall' : 'Empty net';
   }
+  renderKeeperLine(r);
   $('btn-retry').hidden = true;
   $('btn-replay').hidden = true;
 }

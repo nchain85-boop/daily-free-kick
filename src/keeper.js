@@ -6,19 +6,36 @@ import { POSES, blend, mirror, nudge } from './figure.js';
 const ARM = 1.25; // hip -> fingertips
 const LEG = 0.95; // hip -> feet
 
+/**
+ * Keeper personalities. size scales the body (reach and hip height);
+ * react, dive and shuffle adjust timing; err scales his misreads.
+ */
+export const KEEPER_TYPES = {
+  steady: { id: 'steady', color: '#facc15', name: 'The Rock', blurb: 'Patient. Reads the flight and waits.', size: 1, react: 0, dive: 1, shuffle: 1, err: 1 },
+  gambler: { id: 'gambler', color: '#ec4899', name: 'The Gambler', blurb: 'Guesses early. Fool him with curl.', size: 1.02, react: -0.04, dive: 0.9, shuffle: 1.1, err: 1.1, gamble: true, read: 0.5 },
+  giant: { id: 'giant', color: '#22c55e', name: 'The Giant', blurb: 'Huge reach, slow to get down low.', size: 1.2, react: 0.02, dive: 1.08, shuffle: 0.85, err: 1, lowSlow: true },
+  cat: { id: 'cat', color: '#f97316', name: 'The Cat', blurb: 'Lightning reflexes, small frame.', size: 0.88, react: -0.05, dive: 0.84, shuffle: 1.15, err: 0.9 },
+};
+
 export function createKeeper(round) {
   const a = round.keeper.agility;
+  const T = KEEPER_TYPES[round.keeper.type] || KEEPER_TYPES.steady;
   const k = {
     a,
+    type: T.id,
+    size: T.size,
+    diveMul: T.dive,
+    gamble: !!T.gamble,
+    lowSlow: !!T.lowSlow,
     x0: round.keeper.x0,
     hipX: round.keeper.x0,
-    hipY: 1.0,
+    hipY: T.size,
     theta: 0,
     phase: 'set', // set -> track -> dive | watch -> done
-    shuffle: 1.6 + 1.6 * a, // m/s while tracking
-    reactDelay: 0.3 - 0.14 * a,
-    maxTravel: 1.25 + 0.75 * a,
-    read: clamp((a - 0.7) / 0.3, 0, 1) * 0.6,
+    shuffle: (1.6 + 1.6 * a) * T.shuffle, // m/s while tracking
+    reactDelay: Math.max(0.08, 0.3 - 0.14 * a + T.react),
+    maxTravel: (1.25 + 0.75 * a) * T.size,
+    read: Math.max(T.read || 0, clamp((a - 0.7) / 0.3, 0, 1) * 0.6),
     from: null,
     to: null,
     diveStart: 0,
@@ -29,7 +46,7 @@ export function createKeeper(round) {
     noiseY: 0,
   };
   const rng = mulberry32(round.keeper.seed);
-  const err = 0.1 + 0.45 * (1 - a);
+  const err = (0.1 + 0.45 * (1 - a)) * T.err;
   k.noiseX = gauss(rng) * err;
   k.noiseY = gauss(rng) * err * 0.5;
   return k;
@@ -38,27 +55,28 @@ export function createKeeper(round) {
 /** Before the kick the keeper bounces on his toes, and crouches when you line up. */
 export function idleKeeper(k, time, crouch = 0) {
   k.hipX = k.x0 + Math.sin(time * 1.7) * 0.12 * (1 - crouch * 0.7);
-  k.hipY = 1.0 - 0.1 * crouch + Math.abs(Math.sin(time * 3.4)) * 0.035 * (1 - crouch);
+  k.hipY = (1.0 - 0.1 * crouch + Math.abs(Math.sin(time * 3.4)) * 0.035 * (1 - crouch)) * (k.size || 1);
   k.theta = 0;
 }
 
 export function keeperPose(k) {
+  const z = k.size || 1;
   const sx = Math.sin(k.theta);
   const cy = Math.cos(k.theta);
   const hip = { x: k.hipX, y: k.hipY };
-  const shoulder = { x: k.hipX + sx * 0.55, y: k.hipY + cy * 0.55 };
-  const head = { x: k.hipX + sx * 0.78, y: k.hipY + cy * 0.78 };
-  const feet = { x: k.hipX - sx * LEG, y: Math.max(0.04, k.hipY - cy * LEG) };
+  const shoulder = { x: k.hipX + sx * 0.55 * z, y: k.hipY + cy * 0.55 * z };
+  const head = { x: k.hipX + sx * 0.78 * z, y: k.hipY + cy * 0.78 * z };
+  const feet = { x: k.hipX - sx * LEG * z, y: Math.max(0.04, k.hipY - cy * LEG * z) };
   let handL;
   let handR;
   if (k.phase === 'dive' || k.phase === 'done') {
-    const tip = { x: k.hipX + sx * ARM, y: k.hipY + cy * ARM };
+    const tip = { x: k.hipX + sx * ARM * z, y: k.hipY + cy * ARM * z };
     // Two hands side by side at the tip, perpendicular to the body.
     handL = { x: tip.x - cy * 0.12, y: tip.y + sx * 0.12 };
     handR = { x: tip.x + cy * 0.12, y: tip.y - sx * 0.12 };
   } else {
-    handL = { x: k.hipX - 0.5, y: k.hipY + 0.2 };
-    handR = { x: k.hipX + 0.5, y: k.hipY + 0.2 };
+    handL = { x: k.hipX - 0.5 * z, y: k.hipY + 0.2 * z };
+    handR = { x: k.hipX + 0.5 * z, y: k.hipY + 0.2 * z };
   }
   return { hip, shoulder, head, feet, handL, handR };
 }
@@ -76,8 +94,9 @@ function predict(k, ball) {
   return { x: p.x + k.noiseX, y: clamp(p.y + k.noiseY, 0.12, 2.9), t: p.t };
 }
 
-function diveDuration(k, dist) {
-  return (0.42 - 0.12 * k.a) * (0.55 + 0.45 * Math.min(1, dist / 2));
+function diveDuration(k, dist, low = false) {
+  const mul = (k.diveMul || 1) * (low && k.lowSlow ? 1.45 : 1);
+  return (0.42 - 0.12 * k.a) * (0.55 + 0.45 * Math.min(1, dist / 2)) * mul;
 }
 
 function commitDive(k, p, shotT) {
@@ -86,18 +105,19 @@ function commitDive(k, p, shotT) {
   if (Math.abs(p.x) > GOAL_HALF_W + 0.7 || p.y > 2.95) {
     // Going wide or over: shuffle across and watch it.
     k.phase = 'watch';
-    k.to = { hipX: clamp(p.x, k.hipX - 0.6, k.hipX + 0.6), hipY: 1.0, theta: 0 };
+    k.to = { hipX: clamp(p.x, k.hipX - 0.6, k.hipX + 0.6), hipY: k.size || 1, theta: 0 };
     k.diveDur = 0.45;
     return;
   }
+  const z = k.size || 1;
   const dx = p.x - k.hipX;
-  let theta = clamp(Math.atan2(dx, p.y - 0.9), -1.75, 1.75);
-  if (Math.abs(dx) < 0.45 && p.y < 1.9) theta *= 0.4; // straight at him: stay big
-  const hipX = clamp(p.x - Math.sin(theta) * ARM, k.hipX - k.maxTravel, k.hipX + k.maxTravel);
-  const hipY = clamp(p.y - Math.cos(theta) * ARM, 0.32, 1.35);
+  let theta = clamp(Math.atan2(dx, p.y - 0.9 * z), -1.75, 1.75);
+  if (Math.abs(dx) < 0.45 && p.y < 1.9 * z) theta *= 0.4; // straight at him: stay big
+  const hipX = clamp(p.x - Math.sin(theta) * ARM * z, k.hipX - k.maxTravel, k.hipX + k.maxTravel);
+  const hipY = clamp(p.y - Math.cos(theta) * ARM * z, 0.32, 1.35 * z);
   k.phase = 'dive';
   k.to = { hipX, hipY, theta };
-  k.diveDur = diveDuration(k, Math.hypot(hipX - k.hipX, hipY - k.hipY));
+  k.diveDur = diveDuration(k, Math.hypot(hipX - k.hipX, hipY - k.hipY), p.y < 0.8);
 }
 
 const easeOut = (u) => 1 - (1 - u) ** 3;
@@ -123,9 +143,12 @@ export function updateKeeper(k, shotT, ball, dt) {
     const step = clamp(want - k.hipX, -k.shuffle * dt, k.shuffle * dt);
     k.hipX += step;
     k.stepV = step / dt;
-    const reach = Math.hypot(p.x - k.hipX, Math.max(0, p.y - 1.6));
-    const need = diveDuration(k, Math.max(0, reach - 1.0)) + 0.04;
-    if (p.t <= need || reach < 0.35) commitDive(k, p, shotT);
+    const z = k.size || 1;
+    const reach = Math.hypot(p.x - k.hipX, Math.max(0, p.y - 1.6 * z));
+    const need = diveDuration(k, Math.max(0, reach - 1.0 * z), p.y < 0.8) + 0.04;
+    // The Gambler picks a side almost as soon as he reacts.
+    const guess = k.gamble && shotT >= k.reactDelay + 0.12 && p.t < 0.7;
+    if (guess || p.t <= need || reach < 0.35) commitDive(k, p, shotT);
   }
   if ((k.phase === 'dive' || k.phase === 'watch') && k.to) {
     const u = clamp((shotT - k.diveStart) / k.diveDur, 0, 1);
@@ -202,11 +225,11 @@ export function animateKeeper(k, env) {
   } else if (A.state === 'getup') {
     const u = clamp(A.t / 0.5, 0, 1);
     const e = 1 - (1 - u) ** 2;
-    k.hipY = lerp(A.from.hipY, 1.0, e);
+    k.hipY = lerp(A.from.hipY, k.size || 1, e);
     k.theta = lerp(A.from.theta, 0, e);
     if (u >= 1) go('stand');
   } else if (A.state === 'stand') {
-    const target = env.mood === 'sad' ? 0.56 : 1.0;
+    const target = (env.mood === 'sad' ? 0.56 : 1.0) * (k.size || 1);
     k.hipY += (target + (env.mood === 'happy' ? Math.abs(Math.sin(env.time * 9)) * 0.12 : 0) - k.hipY) * Math.min(1, dt * 8);
     k.theta += (0 - k.theta) * Math.min(1, dt * 8);
   }
@@ -245,6 +268,12 @@ export function keeperFigure(k, env) {
       const pt = env.pointSide > 0 ? POSES.point : mirror(POSES.point);
       pose = blend(pose, pt, g * (1 - A.crouch));
     }
+  }
+  const z = k.size || 1;
+  if (z !== 1) {
+    const scaled = {};
+    for (const [j, v] of Object.entries(pose)) scaled[j] = [v[0] * z, v[1] * z, (v[2] || 0) * z];
+    pose = scaled;
   }
   return { pose, at, theta: k.theta };
 }

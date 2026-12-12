@@ -6,7 +6,7 @@ const TIERS = [
     title: 'Warm-Up',
     desc: 'No wall. Pick a corner and find your range.',
     wall: 0, distance: [18, 21], lateral: [-4, 4], wind: [0, 0.8],
-    keeper: 0.3, jumpChance: 0,
+    keeper: 0.3, jumpChance: 0, keeperTypes: { steady: 1 },
   },
   {
     title: 'Three-Man Wall',
@@ -89,6 +89,21 @@ export function buildRound(rng, tierIndex, index, custom) {
     ? -side * (0.35 + 0.08 * T.wall)
     : clamp(bx * 0.1, -0.6, 0.6);
 
+  // Keeper personality: drawn from its own stream so the rest of the round
+  // stays exactly as it was before personalities existed.
+  const keeperSeed = Math.floor(rng() * 4294967296);
+  const typeRng = mulberry32(keeperSeed ^ 0x6b6565);
+  const weights = T.keeperTypes || { steady: 1, gambler: 1, giant: 1, cat: 1 };
+  let roll = typeRng() * Object.values(weights).reduce((s, w) => s + w, 0);
+  let keeperType = 'steady';
+  for (const [id, w] of Object.entries(weights)) {
+    roll -= w;
+    if (roll <= 0) {
+      keeperType = id;
+      break;
+    }
+  }
+
   return {
     index,
     tier: tierIndex,
@@ -98,7 +113,7 @@ export function buildRound(rng, tierIndex, index, custom) {
     ball: { x: bx, z: bz },
     wind,
     wall: { players, jump, jumpDelay, side },
-    keeper: { agility, x0: keeperX, seed: Math.floor(rng() * 4294967296) },
+    keeper: { agility, x0: keeperX, seed: keeperSeed, type: keeperType },
     kit: KITS[Math.floor(rng() * KITS.length)],
   };
 }

@@ -25,7 +25,10 @@ GitHub Pages.
 - `src/rounds.js` — daily/practice kick generation (wall, wind, keeper)
 - `src/physics.js` — ball flight (drag, Magnus, wind), bounces, collisions
 - `src/aim.js` — swipe → aim point, power and curl → launch velocity
-- `src/keeper.js` — goalkeeper tracking, dive and save logic (+ cosmetic animation)
+- `src/keeper.js` — goalkeeper tracking, dive and save logic (+ cosmetic animation).
+  `KEEPER_TYPES` holds the personalities (Rock, Gambler, Giant, Cat). A round's type
+  comes from its own seeded stream (`keeper.seed`) so adding types never shifts the
+  rest of the round.
 - `src/figure.js` — jointed figure poses and drawing (keeper, wall)
 - `src/kicker.js` — the kicker (seen from behind): run-up, strike, celebrations; cosmetic only
 - `src/commentary.js` — one line of commentary per kick (cosmetic)

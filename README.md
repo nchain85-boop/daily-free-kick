@@ -15,6 +15,13 @@ nothing loaded from third-party servers.
 - Read the **wind** and the **wall**. Walls sometimes jump, so you can go under them.
 - Bonus points: top corners, big curlers, rockets, off the post, under the wall.
 
+## Install it like an app
+
+- **Android (Chrome):** open the menu and tap **Install**, or use Chrome's menu → *Add to Home screen*.
+- **iPhone (Safari):** tap Share → *Add to Home Screen*.
+
+After the first visit the game works offline. New versions download in the background and apply on the next launch.
+
 ## Develop
 
 ```bash

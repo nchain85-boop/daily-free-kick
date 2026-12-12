@@ -13,6 +13,7 @@ import { loadSave, persist, currentStreak, completeDay } from './storage.js';
 import { clamp } from './rng.js';
 import { ensureProgress, applyKick, checkStreaks, equipped } from './progress.js';
 import { renderLevel, renderStats, renderAchievements, renderLocker } from './sheets.js';
+import { initPWA } from './pwa.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
@@ -965,3 +966,5 @@ requestAnimationFrame(frame);
 
 // Exposed for automated tests only.
 window.__dfk = { G, launchShot };
+
+initPWA({ onInstalled: () => notify('📲 Installed. Find Daily Free Kick on your home screen') });

@@ -18,6 +18,7 @@ export function createKeeper(round) {
     shuffle: 1.6 + 1.6 * a, // m/s while tracking
     reactDelay: 0.3 - 0.14 * a,
     maxTravel: 1.25 + 0.75 * a,
+    read: clamp((a - 0.7) / 0.3, 0, 1) * 0.6,
     from: null,
     to: null,
     diveStart: 0,
@@ -65,8 +66,13 @@ export function keeperPose(k) {
 function predict(k, ball) {
   // The keeper reads the ball's current flight but cannot see spin or feel
   // the wind, so a curler that bends late can still fool him.
-  const p = flyToPlane(ball, KEEPER_Z, { spin: false });
+  let p = flyToPlane(ball, KEEPER_Z, { spin: false });
   if (!p) return null;
+  // Elite keepers (the late tiers) partly read the bend as well.
+  if (k.read > 0) {
+    const q = flyToPlane(ball, KEEPER_Z, { spin: true });
+    if (q) p = { x: lerp(p.x, q.x, k.read), y: lerp(p.y, q.y, k.read), t: lerp(p.t, q.t, k.read) };
+  }
   return { x: p.x + k.noiseX, y: clamp(p.y + k.noiseY, 0.12, 2.9), t: p.t };
 }
 

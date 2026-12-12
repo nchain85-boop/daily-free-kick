@@ -7,6 +7,12 @@
     <meta name="description" content="Five new free kicks every day. Swipe to bend it round the wall and beat the keeper." />
     <title>Daily Free Kick</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Free Kick" />
   </head>
   <body>
     <canvas id="game" aria-label="Free kick pitch. Swipe from the ball toward the goal to shoot."></canvas>
@@ -88,6 +94,13 @@
         <div class="menu-actions">
           <button class="btn ghost" id="btn-howto">How to play</button>
           <button class="btn ghost" id="btn-card2">Scorecard</button>
+        </div>
+        <div class="install" id="install" hidden>
+          <div>
+            <b>Add to your home screen</b>
+            <small id="install-sub">Play full screen, even offline.</small>
+          </div>
+          <button class="btn primary" id="btn-install">Install</button>
         </div>
         <p class="fine">New daily kicks at midnight UTC. Everyone gets the same five.</p>
       </div>

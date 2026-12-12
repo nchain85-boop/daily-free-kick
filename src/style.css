@@ -1123,3 +1123,42 @@ body.replaying .hint {
   top: 34px;
   font-size: 20px;
 }
+
+/* Toasts move below any open sheet so they never cover its title. */
+body:has(.backdrop:not([hidden])) .toast {
+  top: auto;
+  bottom: calc(18px + var(--safe-b));
+  z-index: 60;
+}
+
+.install {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: rgba(56, 242, 157, 0.07);
+}
+
+.install > div {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+
+.install small {
+  color: #94a3b8;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.install .btn {
+  flex: none;
+  padding: 10px 16px;
+}
+
+.install.ios .btn {
+  display: none;
+}

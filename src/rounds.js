@@ -29,8 +29,8 @@ const TIERS = [
   {
     title: 'Top-Bin Showdown',
     desc: 'Long range, sharp keeper. Top corners pay +50.',
-    wall: 5, distance: [25, 29], lateral: [-7, 7], wind: [2, 5],
-    keeper: 0.92, jumpChance: 0.6,
+    wall: 5, distance: [26, 30], lateral: [-6, 6], wind: [3, 6],
+    keeper: 0.97, jumpChance: 0.85,
   },
 ];
 

@@ -29,6 +29,9 @@ GitHub Pages.
 - `src/figure.js` — jointed figure poses and drawing (keeper, wall)
 - `src/progress.js` — XP, levels, achievements, cosmetic unlocks (balls, trails, stadiums)
 - `src/sheets.js` — renders the Stats, Badges and Locker sheets
+- `src/pwa.js` — service worker registration and the install card
+- `public/sw.js` — hand-written service worker; the build fills in its precache list and build id (see `vite.config.js`)
+- `public/manifest.webmanifest`, `public/icons/` — app manifest and icons (PNGs rendered from `icon.svg` / `maskable.svg`)
 - `src/shot.js` — one kick: wall, keeper, woodwork, net, outcome and scoring
 - `src/camera.js`, `src/render.js` — perspective camera and canvas drawing
 - `src/audio.js` — procedural sound and vibration

@@ -26,6 +26,16 @@ export const STADIUMS = [
   { id: 'snow', name: 'Winter Night', unlock: { level: 7 } },
 ];
 
+// The kicker's kit. Seen from behind, so the number is on the back.
+export const KITS = [
+  { id: 'home', name: 'Home', shirt: '#10b981', sleeve: '#10b981', shorts: '#0b1720', socks: '#10b981', trim: '#f8fafc', unlock: { level: 1 } },
+  { id: 'away', name: 'Away', shirt: '#f8fafc', sleeve: '#0f172a', shorts: '#0f172a', socks: '#f8fafc', trim: '#0f172a', unlock: { level: 2 } },
+  { id: 'claret', name: 'Claret & Blue', shirt: '#7f1d3f', sleeve: '#7dd3fc', shorts: '#f8fafc', socks: '#7f1d3f', trim: '#f8fafc', unlock: { level: 4 } },
+  { id: 'tangerine', name: 'Tangerine', shirt: '#f97316', sleeve: '#111827', shorts: '#111827', socks: '#f97316', trim: '#111827', unlock: { level: 6 } },
+  { id: 'blackout', name: 'Blackout', shirt: '#0b0f19', sleeve: '#0b0f19', shorts: '#0b0f19', socks: '#fbbf24', trim: '#fbbf24', unlock: { level: 10 } },
+  { id: 'legend', name: 'Legend', shirt: '#fbbf24', sleeve: '#fbbf24', shorts: '#f8fafc', socks: '#fbbf24', trim: '#0b0f19', unlock: { ach: 'showdown' } },
+];
+
 export const ACHIEVEMENTS = [
   { id: 'first_goal', icon: '⚽', name: 'Off the Mark', desc: 'Score your first goal.', test: (P) => P.goals >= 1 },
   { id: 'top_bins', icon: '🎯', name: 'Top Bins', desc: 'Score in a top corner.', test: (P) => P.topBins >= 1 },
@@ -57,7 +67,7 @@ export function ensureProgress(save) {
   const p = (save.progress ||= {});
   p.xp ||= 0;
   p.achievements ||= {};
-  p.equipped = { ball: 'classic', trail: 'mint', stadium: 'night', ...p.equipped };
+  p.equipped = { ball: 'classic', trail: 'mint', stadium: 'night', kit: 'home', ...p.equipped };
   p.stats = { ...structuredClone(LIFETIME), ...p.stats };
   return p;
 }
@@ -94,6 +104,7 @@ const ALL_ITEMS = () => [
   ...BALLS.map((i) => ({ ...i, kind: 'ball' })),
   ...TRAILS.map((i) => ({ ...i, kind: 'trail' })),
   ...STADIUMS.map((i) => ({ ...i, kind: 'stadium' })),
+  ...KITS.map((i) => ({ ...i, kind: 'kit' })),
 ];
 
 function checkAchievements(save, ev) {
@@ -175,5 +186,7 @@ export function checkStreaks(save) {
 export function equipped(save) {
   const e = ensureProgress(save).equipped;
   const pick = (list, id) => list.find((i) => i.id === id && isUnlocked(save, i)) || list[0];
-  return { ball: pick(BALLS, e.ball), trail: pick(TRAILS, e.trail), stadium: pick(STADIUMS, e.stadium) };
+  return {
+    ball: pick(BALLS, e.ball), trail: pick(TRAILS, e.trail), stadium: pick(STADIUMS, e.stadium), kit: pick(KITS, e.kit),
+  };
 }

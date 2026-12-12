@@ -2,8 +2,8 @@
 // of the goal. The camera only yaws (no pitch), so posts stay vertical; the
 // principal point is shifted instead to frame the ball low and the goal high.
 
-const BACK = 5.2;
-const HEIGHT = 1.75;
+const BACK = 7;
+const HEIGHT = 2.3;
 
 export function makeCamera(round, W, H) {
   const bx = round.ball.x;

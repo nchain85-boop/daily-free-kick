@@ -1,8 +1,8 @@
 // Stats, badges and locker sheets.
 import {
-  ACHIEVEMENTS, BALLS, TRAILS, STADIUMS, levelInfo, xpForLevel, isUnlocked, unlockText, ensureProgress,
+  ACHIEVEMENTS, BALLS, KITS, TRAILS, STADIUMS, levelInfo, xpForLevel, isUnlocked, unlockText, ensureProgress,
 } from './progress.js';
-import { drawBallPreview, THEMES } from './render.js';
+import { drawBallPreview, drawKitPreview, THEMES } from './render.js';
 import { currentStreak } from './storage.js';
 import { utcDayKey, previousDayKey } from './daily.js';
 
@@ -99,7 +99,7 @@ export function renderLocker(save, onEquip) {
       renderLocker(save, onEquip);
     };
   });
-  const list = lockerTab === 'ball' ? BALLS : lockerTab === 'trail' ? TRAILS : STADIUMS;
+  const list = { ball: BALLS, trail: TRAILS, stadium: STADIUMS, kit: KITS }[lockerTab];
   const grid = $('locker-grid');
   grid.innerHTML = '';
   for (const item of list) {
@@ -108,12 +108,13 @@ export function renderLocker(save, onEquip) {
     const btn = document.createElement('button');
     btn.className = `item${on ? ' on' : ''}${unlocked ? '' : ' locked'}`;
     btn.setAttribute('aria-pressed', String(on));
-    if (lockerTab === 'ball') {
+    if (lockerTab === 'ball' || lockerTab === 'kit') {
       const c = document.createElement('canvas');
       c.width = 112;
       c.height = 112;
       const g = c.getContext('2d');
-      drawBallPreview(g, 112, item);
+      if (lockerTab === 'ball') drawBallPreview(g, 112, item);
+      else drawKitPreview(g, 112, item);
       btn.appendChild(c);
     } else {
       const sw = document.createElement('div');

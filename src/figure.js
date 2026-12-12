@@ -1,6 +1,8 @@
-// Jointed 2D figures for the keeper and the wall. A pose is a set of joint
-// positions in body space (metres, origin at the pelvis, y up, front view).
-// Poses are blended, then rolled by the body angle and placed in the world.
+// Jointed figures for the keeper, the wall and the kicker. A pose is a set of
+// joint positions in body space (metres, origin at the pelvis, y up). Joints
+// may carry a third value: depth along the way the body faces (used by the
+// kicker, whose legs swing toward goal). Poses are blended, rolled by the body
+// angle and placed in the world.
 
 import { project } from './camera.js';
 
@@ -67,7 +69,10 @@ export function blend(a, b, t) {
   if (t <= 0) return a;
   if (t >= 1) return b;
   const o = {};
-  for (const k of J) o[k] = [a[k][0] + (b[k][0] - a[k][0]) * t, a[k][1] + (b[k][1] - a[k][1]) * t];
+  for (const k of J) {
+    const az = a[k][2] || 0;
+    o[k] = [a[k][0] + (b[k][0] - a[k][0]) * t, a[k][1] + (b[k][1] - a[k][1]) * t, az + ((b[k][2] || 0) - az) * t];
+  }
   return o;
 }
 
@@ -75,7 +80,7 @@ export function mirror(p) {
   const o = {};
   for (const k of J) {
     const src = k.endsWith('L') ? `${k.slice(0, -1)}R` : k.endsWith('R') ? `${k.slice(0, -1)}L` : k;
-    o[k] = [-p[src][0], p[src][1]];
+    o[k] = [-p[src][0], p[src][1], p[src][2] || 0];
   }
   return o;
 }
@@ -83,25 +88,34 @@ export function mirror(p) {
 /** Offset joints (e.g. stepping feet). */
 export function nudge(p, deltas) {
   const o = { ...p };
-  for (const [k, d] of Object.entries(deltas)) o[k] = [p[k][0] + d[0], p[k][1] + d[1]];
+  for (const [k, d] of Object.entries(deltas)) o[k] = [p[k][0] + d[0], p[k][1] + d[1], (p[k][2] || 0) + (d[2] || 0)];
   return o;
 }
 
 /**
  * Draw a figure. pose: joints in body space; at: {x, y, z} pelvis world
- * position; theta: body roll (+ leans the head toward +x).
+ * position, optionally with a facing direction (fx, fz) for figures seen from
+ * behind; theta: body roll (+ leans the head toward +x).
+ * look.back draws the figure from behind (number on the back, no face).
  */
 export function drawFigure(ctx, cam, pose, at, theta, look) {
   const c = Math.cos(theta);
   const s = Math.sin(theta);
   const pelvis = project(cam, at.x, at.y, at.z);
   if (!pelvis) return;
+  // Body axes on the ground: right = (rx, rz), forward = (fx, fz).
+  const fx = at.fx ?? 0;
+  const fz = at.fz ?? 0;
+  const rx = at.fx === undefined ? 1 : -fz;
+  const rz = at.fx === undefined ? 0 : fx;
   const S = {};
   for (const k of J) {
-    const [lx, ly] = pose[k];
-    const wx = at.x + lx * c + ly * s;
+    const [lx, ly, lz = 0] = pose[k];
+    const bx = lx * c + ly * s;
     const wy = at.y - lx * s + ly * c;
-    const p = project(cam, wx, Math.max(wy, 0.02), at.z);
+    const wx = at.x + bx * rx + lz * fx;
+    const wz = at.z + bx * rz + lz * fz;
+    const p = project(cam, wx, Math.max(wy, 0.02), wz);
     if (!p) return;
     S[k] = p;
   }
@@ -154,10 +168,10 @@ export function drawFigure(ctx, cam, pose, at, theta, look) {
   ], look.shirt);
   if (look.number) {
     ctx.fillStyle = look.trim;
-    ctx.font = `800 ${Math.max(6, 0.2 * sc)}px system-ui, sans-serif`;
+    ctx.font = `800 ${Math.max(6, (look.back ? 0.26 : 0.2) * sc)}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const c2 = mid(S.chest, S.neck, 0.15);
+    const c2 = look.back ? mid(S.chest, S.neck, 0.05) : mid(S.chest, S.neck, 0.15);
     ctx.save();
     ctx.translate(c2.x, c2.y);
     ctx.rotate(theta);
@@ -185,7 +199,12 @@ export function drawFigure(ctx, cam, pose, at, theta, look) {
   ctx.fill();
   ctx.fillStyle = look.hair;
   ctx.beginPath();
-  ctx.arc(S.head.x, S.head.y, r * 1.02, Math.PI + 0.25 + theta, -0.25 + theta);
+  if (look.back) {
+    // From behind: the back of the head is mostly hair, with the neck below.
+    ctx.arc(S.head.x, S.head.y, r * 1.02, Math.PI * 0.85 + theta, Math.PI * 0.15 + theta);
+  } else {
+    ctx.arc(S.head.x, S.head.y, r * 1.02, Math.PI + 0.25 + theta, -0.25 + theta);
+  }
   ctx.closePath();
   ctx.fill();
 }

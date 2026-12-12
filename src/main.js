@@ -14,6 +14,7 @@ import { clamp } from './rng.js';
 import { ensureProgress, applyKick, checkStreaks, equipped } from './progress.js';
 import { renderLevel, renderStats, renderAchievements, renderLocker } from './sheets.js';
 import { initPWA } from './pwa.js';
+import { createKicker, startRunUp, snapToStrike, setKickerMood, updateKicker, kickerView } from './kicker.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
@@ -38,7 +39,8 @@ const G = {
   keeper: null,
   ball: null,
   shot: null,
-  phase: 'aim', // aim | flight | result | done
+  phase: 'aim', // aim | runup | flight | result | replay | done
+  kicker: null,
   aim: null,
   particles: [],
   time: 0,
@@ -128,6 +130,7 @@ function setupKick(round) {
   G.round = round;
   G.cam = makeCamera(round, W, H);
   G.keeper = createKeeper(round);
+  G.kicker = createKicker(round);
   G.ball = makeBall(round.ball.x, round.ball.z);
   G.shot = null;
   G.aim = null;
@@ -222,10 +225,27 @@ canvas.addEventListener('pointercancel', (e) => endSwipe(e, true));
 function shoot(s) {
   const target = aimTarget(s);
   if (!target) return;
-  launchShot(target, s.power, s.curl);
+  runUp(target, s.power, s.curl);
 }
 
-function launchShot(target, power, curl) {
+/** The swipe decides the shot; the kicker runs up and strikes it. */
+function runUp(target, power, curl) {
+  if (G.phase !== 'aim') return;
+  G.phase = 'runup';
+  hideAimUi();
+  markPending();
+  startRunUp(G.kicker, () => launchShot(target, power, curl, true));
+}
+
+function markPending() {
+  if (G.mode !== 'daily') return;
+  const rec = save.days[G.dayKey] || (save.days[G.dayKey] = { results: [], score: 0, completed: false });
+  rec.pending = true;
+  persist(save);
+}
+
+function launchShot(target, power, curl, fromRunUp = false) {
+  if (!fromRunUp) snapToStrike(G.kicker);
   const s = { power, curl };
   const launch = computeLaunch(G.round.ball.x, G.round.ball.z, target, power, curl);
   const shot = createShot(G.round, launch);
@@ -240,11 +260,7 @@ function launchShot(target, power, curl) {
   kickFx(s.power);
   Sound.kick(s.power);
   vibrate(12, save.settings.haptics);
-  if (G.mode === 'daily') {
-    const rec = save.days[G.dayKey] || (save.days[G.dayKey] = { results: [], score: 0, completed: false });
-    rec.pending = true;
-    persist(save);
-  }
+  markPending();
 }
 
 function hideAimUi() {
@@ -265,6 +281,7 @@ function onOutcome(o) {
   showCallout(o.label, color, subs);
 
   G.mood = goal ? 'sad' : o.kind === 'SAVED' ? 'happy' : null;
+  setKickerMood(G.kicker, goal ? (o.top ? 'top' : 'goal') : o.kind === 'BLOCKED' ? null : 'near');
   G.excite = goal ? 1 : o.near || o.kind === 'WOODWORK' || o.kind === 'SAVED' ? 0.45 : 0.1;
   if (goal) {
     G.cam.zoom = 1.05;
@@ -360,7 +377,7 @@ $('btn-replay').addEventListener('click', () => {
   if (G.phase === 'result' && G.rec.length) startReplay();
 });
 $('btn-retry').addEventListener('click', () => {
-  if (G.mode !== 'practice' || G.phase === 'flight') return;
+  if (G.mode !== 'practice' || G.phase === 'flight' || G.phase === 'runup') return;
   hideCallout();
   setupKick(G.round);
 });
@@ -419,6 +436,7 @@ function record() {
     net: shot.net,
     wallHit: shot.wallHit,
     mood: G.mood,
+    kicker: kickerView(G.kicker),
   });
   if (G.rec.length > 900) G.rec.shift();
 }
@@ -560,10 +578,15 @@ function frame(now) {
   G.time += rdt;
 
   const crouch = G.keeper.anim ? G.keeper.anim.crouch : 0;
-  if (G.phase === 'aim' || G.phase === 'done') idleKeeper(G.keeper, G.time, crouch);
-
-  if (G.phase === 'aim' || G.phase === 'done') {
-    animateKeeper(G.keeper, { dt: rdt, time: G.time, aiming: !!G.aim, mood: null, settled: false });
+  const preKick = G.phase === 'aim' || G.phase === 'done' || G.phase === 'runup';
+  if (preKick) idleKeeper(G.keeper, G.time, crouch);
+  if (preKick) {
+    animateKeeper(G.keeper, {
+      dt: rdt, time: G.time, aiming: !!G.aim || G.phase === 'runup', mood: null, settled: false,
+    });
+  }
+  if (G.phase !== 'replay') {
+    updateKicker(G.kicker, G.phase === 'flight' || G.phase === 'result' ? rdt * G.timeScale : rdt, G.time);
   }
 
   const shot = G.shot;
@@ -641,6 +664,8 @@ function frame(now) {
       theme: look.stadium.id,
       ballStyle: look.ball,
       trailStyle: look.trail,
+      kicker: f.kicker,
+      kit: look.kit,
       keeperEnv: { time: G.time, shotT: f.t, mood: f.mood, pointSide: 0 },
     });
     if (done) endReplay();
@@ -662,6 +687,8 @@ function frame(now) {
       theme: look.stadium.id,
       ballStyle: look.ball,
       trailStyle: look.trail,
+      kicker: kickerView(G.kicker),
+      kit: look.kit,
       keeperEnv: { time: G.time, shotT: shot ? shot.t : 0, mood: G.mood, pointSide },
     });
   }
@@ -804,7 +831,7 @@ $('btn-locker').addEventListener('click', () => {
 });
 
 function canSwitch() {
-  if (G.mode === 'daily' && G.phase === 'flight') {
+  if (G.mode === 'daily' && (G.phase === 'flight' || G.phase === 'runup')) {
     toast('Let this kick finish first');
     return false;
   }
@@ -965,6 +992,6 @@ else if (G.phase === 'done') openCard();
 requestAnimationFrame(frame);
 
 // Exposed for automated tests only.
-window.__dfk = { G, launchShot };
+window.__dfk = { G, launchShot, runUp };
 
 initPWA({ onInstalled: () => notify('📲 Installed. Find Daily Free Kick on your home screen') });

@@ -900,6 +900,14 @@ body.replaying .hint {
   font-weight: 700;
 }
 
+.seg.four {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.seg.four button {
+  font-size: 13px;
+}
+
 .seg.three {
   grid-template-columns: repeat(3, 1fr);
 }

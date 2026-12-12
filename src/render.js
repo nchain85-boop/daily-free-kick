@@ -6,6 +6,7 @@ import { keeperFigure } from './keeper.js';
 import { wallJumpY } from './shot.js';
 import { POSES, blend, drawFigure } from './figure.js';
 import { mulberry32 } from './rng.js';
+import { KICKER_POSES } from './kicker.js';
 
 const NEAR = 0.25;
 
@@ -518,6 +519,27 @@ function drawKeeper(ctx, cam, keeper, env) {
   drawFigure(ctx, cam, f.pose, f.at, f.theta, KEEPER_LOOK);
 }
 
+function kickerLook(kit) {
+  return {
+    shirt: kit.shirt, sleeve: kit.sleeve, shorts: kit.shorts, socks: kit.socks, boots: '#0b0f19',
+    skin: '#c99068', arm: '#c99068', hand: '#c99068', handR: 0.05, hair: '#2a1a0e', trim: kit.trim,
+    number: '10', back: true,
+  };
+}
+
+function drawKicker(ctx, cam, kv, kit) {
+  drawFigure(ctx, cam, kv.pose, kv.at, kv.theta, kickerLook(kit));
+}
+
+/** The kicker in a kit, from behind (locker preview). */
+export function drawKitPreview(ctx, size, kit) {
+  const cam = {
+    W: size, H: size, cx: size / 2, cy: size * 0.6, F: size * 2.5, zoom: 1,
+    shakeX: 0, shakeY: 0, x: 0, y: 0.92, z: 4, fx: 0, fy: 0, fz: -1, rx: 1, rz: 0, ux: 0, uy: 1, uz: 0,
+  };
+  drawFigure(ctx, cam, KICKER_POSES.stand, { x: 0, y: 0.95, z: 0, fx: 0, fz: -1 }, 0, kickerLook(kit));
+}
+
 function drawDefender(ctx, cam, p, i, jy, look, view) {
   const t = view.t;
   let pose = jy > 0.02 ? blend(POSES.cover, POSES.tuck, Math.min(1, jy / 0.3)) : POSES.cover;
@@ -755,6 +777,7 @@ export function drawScene(ctx, view) {
   // Shadows first (they lie on the grass under everything).
   shadow(ctx, cam, keeper.hipX, KEEPER_Z, keeper.hipY < 0.5 ? 0.9 : 0.45, 0.3);
   for (const p of round.wall.players) shadow(ctx, cam, p.x, p.z, 0.32 - jy * 0.15, 0.32);
+  if (view.kicker) shadow(ctx, cam, view.kicker.at.x, view.kicker.at.z, 0.34, 0.3);
   const lift = Math.max(0, ball.y - BALL_R);
   shadow(ctx, cam, ball.x, ball.z, BALL_R * (1.1 + lift * 0.15), Math.max(0.08, 0.4 - lift * 0.06));
 
@@ -768,6 +791,10 @@ export function drawScene(ctx, view) {
   });
   items.push({ d: depth(0, 0) - 0.01, draw: () => drawGoalFrame(ctx, cam, view.postFlash) });
   items.push({ d: depth(ball.x, ball.z) - 0.02, draw: () => drawBall(ctx, cam, ball, view.trail, view.ballStyle, view.trailStyle) });
+  if (view.kicker && view.kit) {
+    const kv = view.kicker;
+    items.push({ d: depth(kv.at.x, kv.at.z), draw: () => drawKicker(ctx, cam, kv, view.kit) });
+  }
   items.sort((a, b) => b.d - a.d);
   for (const it of items) it.draw();
 

@@ -28,6 +28,7 @@ GitHub Pages.
 - `src/keeper.js` — goalkeeper tracking, dive and save logic (+ cosmetic animation)
 - `src/figure.js` — jointed figure poses and drawing (keeper, wall)
 - `src/kicker.js` — the kicker (seen from behind): run-up, strike, celebrations; cosmetic only
+- `src/sharecard.js` — renders the shareable result image (score, results, shot paths on the goal)
 - `src/progress.js` — XP, levels, achievements, cosmetic unlocks (balls, trails, stadiums)
 - `src/sheets.js` — renders the Stats, Badges and Locker sheets
 - `src/pwa.js` — service worker registration and the install card

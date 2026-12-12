@@ -1170,3 +1170,13 @@ body:has(.backdrop:not([hidden])) .toast {
 .install.ios .btn {
   display: none;
 }
+
+.share-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1080 / 1350;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: #071521;
+  margin-bottom: 12px;
+}

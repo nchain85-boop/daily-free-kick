@@ -14,6 +14,7 @@ import { clamp } from './rng.js';
 import { ensureProgress, applyKick, checkStreaks, equipped } from './progress.js';
 import { renderLevel, renderStats, renderAchievements, renderLocker } from './sheets.js';
 import { initPWA } from './pwa.js';
+import { renderShareCard, canvasToFile, compactPath } from './sharecard.js';
 import { createKicker, startRunUp, snapToStrike, setKickerMood, updateKicker, kickerView } from './kicker.js';
 
 const $ = (id) => document.getElementById(id);
@@ -296,6 +297,7 @@ function onOutcome(o) {
 
   const entry = {
     kind: o.kind, label: o.label, pts: o.pts, bonuses: o.bonuses, top: !!o.top, title: G.round.title,
+    path: shotPath(),
   };
   if (G.mode === 'daily') {
     G.results.push(entry);
@@ -326,6 +328,16 @@ function onOutcome(o) {
     chip.classList.add('bump');
   }
   renderHud();
+}
+
+/** The shot's flight (for the share card), up to where it was decided. */
+function shotPath() {
+  record();
+  const S = G.shot;
+  if (!S) return null;
+  // Stop at the goal line, or at the first touch (wall or keeper).
+  const endT = S.crossed ? S.crossed.t : S.touchT ?? S.t;
+  return compactPath(G.rec, endT);
 }
 
 function finishDayIfDone(rec) {
@@ -784,7 +796,7 @@ function toast(msg) {
 
 // ---------------------------------------------------------------- sheets
 
-const SHEETS = ['menu', 'card', 'howto', 'stats', 'achs', 'locker'];
+const SHEETS = ['menu', 'card', 'howto', 'stats', 'achs', 'locker', 'share'];
 
 function openSheet(id) {
   for (const s of SHEETS) $(s).hidden = s !== id;
@@ -932,19 +944,10 @@ function shareText() {
   ].join('\n');
 }
 
-$('btn-share').addEventListener('click', async () => {
-  const text = shareText();
-  if (navigator.share && !finePointer) {
-    try {
-      await navigator.share({ text });
-      return;
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;
-    }
-  }
+async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
-    toast('Result copied, paste it anywhere');
+    return true;
   } catch {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -952,8 +955,68 @@ $('btn-share').addEventListener('click', async () => {
     ta.select();
     const ok = document.execCommand('copy');
     ta.remove();
-    toast(ok ? 'Result copied, paste it anywhere' : 'Could not copy');
+    return ok;
   }
+}
+
+let shareFile = null;
+let shareTextNow = '';
+
+function dailyCardOpts() {
+  const rec = save.days[G.dayKey];
+  const results = rec ? rec.results : [];
+  const goals = results.filter((r) => r.kind === 'GOAL').length;
+  const streak = currentStreak(save, G.dayKey);
+  const chips = [`${goals}/${DAILY_KICKS} goals`];
+  if (streak > 1) chips.push(`🔥 ${streak} days`);
+  const date = new Date(`${G.dayKey}T12:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  return {
+    eyebrow: `Daily Free Kick · ${date}`,
+    title: `Daily #${dayNumber(G.dayKey)}`,
+    big: rec ? rec.score : 0,
+    bigLabel: 'POINTS',
+    chips,
+    shots: results.map((r) => ({ kind: r.kind, label: r.label, pts: r.pts, path: r.path })),
+    footer: `${location.host}${location.pathname}`.replace(/\/$/, ''),
+  };
+}
+
+/** Show the share preview for a card. */
+async function openShare(opts, text) {
+  shareTextNow = text;
+  const canvas = renderShareCard(opts);
+  $('share-img').src = canvas.toDataURL('image/png');
+  openSheet('share');
+  shareFile = await canvasToFile(canvas, 'daily-free-kick.png');
+}
+
+$('btn-share').addEventListener('click', () => openShare(dailyCardOpts(), shareText()));
+
+$('btn-share-go').addEventListener('click', async () => {
+  const text = shareTextNow;
+  const file = shareFile;
+  if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], text });
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+  // No file sharing (most desktops): save the picture and copy the text.
+  if (file) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  const ok = await copyText(text);
+  toast(ok ? 'Image saved and result copied' : 'Image saved');
+});
+
+$('btn-copy').addEventListener('click', async () => {
+  toast((await copyText(shareTextNow)) ? 'Result copied, paste it anywhere' : 'Could not copy');
 });
 
 // ---------------------------------------------------------------- keys & timers

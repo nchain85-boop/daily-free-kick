@@ -106,6 +106,24 @@
       </div>
     </div>
 
+    <!-- Share preview -->
+    <div class="backdrop" id="share" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="share-title">
+        <div class="sheet-head">
+          <div>
+            <div class="eyebrow">Share</div>
+            <h2 id="share-title">Your result</h2>
+          </div>
+          <button class="close" data-close aria-label="Close">✕</button>
+        </div>
+        <img class="share-img" id="share-img" alt="Result card showing your score and every shot drawn on the goal" />
+        <div class="menu-actions">
+          <button class="btn ghost" id="btn-copy">Copy text</button>
+          <button class="btn primary" id="btn-share-go">Share image</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Scorecard -->
     <div class="backdrop" id="card" hidden>
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="card-title">

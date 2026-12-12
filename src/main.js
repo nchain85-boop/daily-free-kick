@@ -15,6 +15,7 @@ import { ensureProgress, applyKick, checkStreaks, equipped, finishChallenge, wee
 import { renderLevel, renderStats, renderAchievements, renderLocker, renderCup } from './sheets.js';
 import { initPWA } from './pwa.js';
 import { renderShareCard, canvasToFile, compactPath } from './sharecard.js';
+import { commentaryFor } from './commentary.js';
 import { createKicker, startRunUp, snapToStrike, setKickerMood, updateKicker, kickerView } from './kicker.js';
 
 const $ = (id) => document.getElementById(id);
@@ -65,6 +66,8 @@ const G = {
   timerOn: false,
   over: false,
   chShots: [],
+  run: 0, // goals in a row this session (drives the crowd)
+  moodAt: 0,
 };
 
 let W = 0;
@@ -98,6 +101,7 @@ function dayRecord() {
 
 function loadDaily() {
   G.mode = 'daily';
+  G.run = 0;
   G.dayKey = utcDayKey();
   G.rounds = dailyRounds(G.dayKey);
   const rec = dayRecord();
@@ -123,6 +127,7 @@ function loadDaily() {
 let practiceSeed = (Math.random() * 4294967296) >>> 0;
 function loadPractice() {
   G.mode = 'practice';
+  G.run = 0;
   G.results = [];
   G.score = 0;
   G.practiceKicks = 0;
@@ -137,6 +142,7 @@ function nextPracticeRound() {
 
 function loadChallenge(mode) {
   G.mode = mode;
+  G.run = 0;
   G.results = [];
   G.score = 0;
   G.kicks = 0;
@@ -169,6 +175,8 @@ function setupKick(round) {
   G.rec = [];
   G.replay = null;
   document.body.classList.remove('replaying');
+  hideCommentary();
+  if (G.run >= 2 && G.mode !== 'targets') Sound.chant(G.run - 1);
   $('actions').hidden = true;
   $('banner').classList.remove('hide');
   const firstKick = G.mode === 'daily' ? G.results.length === 0 : G.mode === 'practice' ? G.practiceKicks === 0 : G.kicks === 0;
@@ -295,6 +303,23 @@ function launchShot(target, power, curl, fromRunUp = false) {
   markPending();
 }
 
+let commentaryTimer = 0;
+function commentate(line) {
+  const el = $('commentary');
+  clearTimeout(commentaryTimer);
+  if (!line) return;
+  commentaryTimer = setTimeout(() => {
+    el.textContent = line;
+    el.classList.add('show');
+    commentaryTimer = setTimeout(() => el.classList.remove('show'), 2800);
+  }, 450);
+}
+
+function hideCommentary() {
+  clearTimeout(commentaryTimer);
+  $('commentary').classList.remove('show');
+}
+
 function hideAimUi() {
   $('hint').classList.add('hide');
   $('banner').classList.add('hide');
@@ -330,7 +355,11 @@ function onOutcome(o) {
   for (const b of o.bonuses) if (`${b}!` !== o.label) subs.push({ text: b });
   showCallout(o.label, color, subs);
 
-  G.mood = goal ? 'sad' : o.kind === 'SAVED' ? 'happy' : null;
+  G.mood = goal ? 'sad' : o.kind === 'SAVED' || o.kind === 'BLOCKED' ? 'happy' : null;
+  G.moodAt = G.time;
+  G.run = goal ? G.run + 1 : 0;
+  Sound.crowdLevel(Math.min(1, G.run / 4));
+  commentate(commentaryFor(o, { dist: G.round.dist, run: G.run, mode: G.mode }));
   if (G.mode === 'targets') setKickerMood(G.kicker, o.pts >= 100 ? 'pump' : goal ? null : 'near');
   else setKickerMood(G.kicker, goal ? (o.top ? 'top' : 'goal') : o.kind === 'BLOCKED' ? null : 'near');
   G.excite = goal ? 1 : o.near || o.kind === 'WOODWORK' || o.kind === 'SAVED' ? 0.45 : 0.1;
@@ -779,6 +808,7 @@ function frame(now) {
       trailStyle: look.trail,
       kicker: kickerView(G.kicker),
       kit: look.kit,
+      wallMood: G.mood && G.phase === 'result' ? { mood: G.mood, k: clamp((G.time - G.moodAt - 0.25) * 2.5, 0, 1) } : null,
       keeperEnv: { time: G.time, shotT: shot ? shot.t : 0, mood: G.mood, pointSide },
     });
   }
@@ -948,6 +978,8 @@ function showCallout(text, color, subs) {
   const el = $('callout');
   $('callout-big').textContent = text;
   $('callout-big').style.color = color;
+  // Long labels shrink to fit narrow phones (heavy caps are ~0.68em wide).
+  $('callout-big').style.fontSize = `${Math.round(Math.min(60, Math.max(22, (W * 0.92) / (text.length * 0.68))))}px`;
   $('callout-sub').innerHTML = '';
   for (const s of subs) {
     const span = document.createElement('span');
@@ -1253,6 +1285,6 @@ else if (G.phase === 'done') openCard();
 requestAnimationFrame(frame);
 
 // Exposed for automated tests only.
-window.__dfk = { G, launchShot, runUp };
+window.__dfk = { G, launchShot, runUp, Sound };
 
 initPWA({ onInstalled: () => notify('📲 Installed. Find Daily Free Kick on your home screen') });

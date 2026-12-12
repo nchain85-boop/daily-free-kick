@@ -1362,3 +1362,39 @@ body:has(.backdrop:not([hidden])) .toast {
 .cup-note span {
   color: var(--muted);
 }
+
+.commentary {
+  position: fixed;
+  left: 50%;
+  bottom: calc(30px + var(--safe-b));
+  z-index: 11;
+  width: min(92vw, 460px);
+  transform: translate(-50%, 12px);
+  padding: 10px 14px 10px 40px;
+  border-radius: 14px;
+  background: rgba(5, 13, 20, 0.82);
+  border: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: #e2e8f0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.commentary::before {
+  content: '🎙️';
+  position: absolute;
+  left: 13px;
+  top: 9px;
+}
+
+.commentary.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+body.replaying .commentary {
+  opacity: 0;
+}

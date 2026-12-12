@@ -5,6 +5,8 @@ let ctx = null;
 let master = null;
 let enabled = true;
 let crowd = null;
+let crowdBase = 0.035; // the crowd bed rises as the atmosphere builds
+let chantUntil = 0;
 
 function ensure() {
   if (!enabled) return null;
@@ -76,7 +78,7 @@ function startCrowd() {
   f.frequency.value = 420;
   f.Q.value = 0.6;
   const g = c.createGain();
-  g.gain.value = 0.035;
+  g.gain.value = crowdBase;
   src.connect(f);
   f.connect(g);
   g.connect(master);
@@ -90,10 +92,108 @@ function swell(level, seconds) {
   crowd.g.gain.cancelScheduledValues(now);
   crowd.g.gain.setValueAtTime(crowd.g.gain.value, now);
   crowd.g.gain.linearRampToValueAtTime(level, now + 0.15);
-  crowd.g.gain.linearRampToValueAtTime(0.035, now + seconds);
+  crowd.g.gain.linearRampToValueAtTime(crowdBase, now + seconds);
+}
+
+/** A crowd of hand claps at time t (seconds from now). */
+function claps(c, t, n, gain) {
+  const now = c.currentTime + t;
+  for (let i = 0; i < n; i++) {
+    const at = now + Math.random() * 0.035;
+    const src = c.createBufferSource();
+    src.buffer = noiseBuffer(c, 0.06, 0.012);
+    const f = c.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 1100 + Math.random() * 1400;
+    f.Q.value = 1.2;
+    const g = c.createGain();
+    g.gain.value = gain / Math.sqrt(n);
+    src.connect(f);
+    f.connect(g);
+    g.connect(master);
+    src.start(at);
+  }
+}
+
+function drum(c, t, gain) {
+  const now = c.currentTime + t;
+  const o = c.createOscillator();
+  const g = c.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(110, now);
+  o.frequency.exponentialRampToValueAtTime(48, now + 0.18);
+  g.gain.setValueAtTime(gain, now);
+  g.gain.exponentialRampToValueAtTime(0.0008, now + 0.35);
+  o.connect(g);
+  g.connect(master);
+  o.start(now);
+  o.stop(now + 0.4);
+}
+
+/** Thousands of voices on one vowel: detuned saws through vocal formants. */
+function voices(c, t, f0, dur, gain) {
+  const now = c.currentTime + t;
+  const out = c.createGain();
+  out.gain.setValueAtTime(0.0008, now);
+  out.gain.linearRampToValueAtTime(gain, now + 0.08);
+  out.gain.setValueAtTime(gain, now + dur * 0.7);
+  out.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+  const formants = [[650, 6], [1080, 8], [2650, 10]];
+  const bank = formants.map(([fq, q]) => {
+    const f = c.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = fq;
+    f.Q.value = q;
+    f.connect(out);
+    return f;
+  });
+  out.connect(master);
+  for (let i = 0; i < 6; i++) {
+    const o = c.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.value = f0 * (1 + (Math.random() - 0.5) * 0.03) * (i % 3 === 2 ? 2 : 1);
+    for (const f of bank) o.connect(f);
+    o.start(now);
+    o.stop(now + dur + 0.05);
+  }
 }
 
 export const Sound = {
+  /** 0..1: how loud the crowd bed sits between kicks. */
+  crowdLevel(x) {
+    crowdBase = 0.035 + Math.max(0, Math.min(1, x)) * 0.05;
+    if (crowd && ctx) {
+      const now = ctx.currentTime;
+      crowd.g.gain.cancelScheduledValues(now);
+      crowd.g.gain.setValueAtTime(crowd.g.gain.value, now);
+      crowd.g.gain.linearRampToValueAtTime(crowdBase, now + 1.5);
+    }
+  },
+  /**
+   * Terrace chant after goals in a row: claps and a drum on the classic
+   * clap-clap, clap-clap-clap rhythm; at level 2+ the crowd sings along.
+   */
+  chant(level) {
+    const c = ensure();
+    if (!c || c.currentTime < chantUntil) return;
+    const beat = 0.34;
+    const bars = 1 + Math.min(level, 3);
+    const pattern = [0, 1, 2.5, 3, 3.5]; // beats within a 5-beat bar
+    const loud = 0.16 + level * 0.05;
+    for (let b = 0; b < bars; b++) {
+      const t0 = 0.2 + b * beat * 5;
+      for (const p of pattern) {
+        claps(c, t0 + p * beat, 14, loud);
+        drum(c, t0 + p * beat, 0.22 + level * 0.04);
+      }
+      if (level >= 2) {
+        // "Oh-oh, oh-oh-oh" on the beats.
+        const notes = [392, 392, 440, 440, 392];
+        pattern.forEach((p, i) => voices(c, t0 + p * beat, notes[i] / 2, beat * (i === 4 ? 1.6 : 0.9), 0.05 + level * 0.012));
+      }
+    }
+    chantUntil = c.currentTime + 0.2 + bars * beat * 5;
+  },
   unlock() {
     if (ensure()) startCrowd();
   },

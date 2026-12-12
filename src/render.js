@@ -585,9 +585,22 @@ function drawDefender(ctx, cam, p, i, jy, look, view) {
     pose = blend(pose, POSES.flinch, Math.min(1, u * 2));
     theta = 0.25 * u * (i % 2 ? 1 : -1);
   }
+  // After the kick: the wall celebrates a save or block, slumps at a goal.
+  let hop = 0;
+  const wm = view.wallMood;
+  if (wm && wm.k > 0) {
+    const delay = Math.min(1, Math.max(0, wm.k * 1.6 - (i % 3) * 0.2));
+    if (wm.mood === 'happy') {
+      pose = blend(pose, POSES.cheer, delay);
+      hop = Math.max(0, Math.sin(view.time * 9 + look.phase)) * 0.12 * delay;
+    } else {
+      pose = blend(pose, POSES.slump, delay * 0.8);
+      theta += Math.sin(look.phase) * 0.12 * delay;
+    }
+  }
   // Pre-kick fidgeting
   const sway = t === null ? Math.sin(view.time * 1.3 + look.phase) * 0.025 : 0;
-  drawFigure(ctx, cam, pose, { x: p.x + sway, y: jy + 0.97, z: p.z }, theta + sway, look);
+  drawFigure(ctx, cam, pose, { x: p.x + sway, y: jy + 0.97 + hop, z: p.z }, theta + sway, look);
 }
 
 function drawBall(ctx, cam, b, trail, style, trailStyle) {

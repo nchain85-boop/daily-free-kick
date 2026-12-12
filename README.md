@@ -1,8 +1,15 @@
 # Daily Free Kick
 
 Five new free kicks every day, the same for everyone in the world. Swipe to
-bend it round the wall, beat the keeper and share your score. There's also an
-endless practice mode.
+bend it round the wall, beat the keeper and share your score.
+
+- **Daily 5**: the same five kicks for everyone, reset at midnight UTC.
+- **Weekly Cup**: Monday-to-Sunday totals with medals; play all seven dailies to lift the cup.
+- **Practice**: endless random free kicks.
+- **Beat the Keeper**: sudden death, no wall, and the keeper gets sharper with every goal.
+- **Target Practice**: 60 seconds, empty net, hit the targets.
+- XP, levels, badges, and unlockable balls, kits, trails and stadiums.
+- A share card that draws every shot on the goal.
 
 Runs in any modern mobile or desktop browser. No accounts, no trackers, and
 nothing loaded from third-party servers.

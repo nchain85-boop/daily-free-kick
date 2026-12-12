@@ -187,10 +187,12 @@ export function updateKicker(k, dt, time) {
       k.pose = blend(from, up, Math.min(1, dt * 12));
       k.y = 0.95;
     } else if (k.mood === 'near') {
+      k.x -= dt * 0.8 * Math.max(0, 1 - r / 1.4); // turns away, out of the shot
       k.pose = blend(from, KP.headhands, Math.min(1, dt * 6));
       k.theta = Math.sin(r * 2) * 0.05;
       k.y = 0.95;
     } else {
+      k.x -= dt * 0.8 * Math.max(0, 1 - r / 1.4);
       k.pose = blend(from, KP.ready, Math.min(1, dt * 5));
       k.theta *= 0.9;
       k.y = 0.95;

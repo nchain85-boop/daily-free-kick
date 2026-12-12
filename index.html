@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#050d14" />
+    <meta name="description" content="Five new free kicks every day. Swipe to bend it round the wall and beat the keeper." />
+    <title>Daily Free Kick</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <canvas id="game" aria-label="Free kick pitch. Swipe from the ball toward the goal to shoot."></canvas>
+
+    <header class="hud">
+      <div class="hud-row">
+        <button class="chip brand" id="btn-menu" aria-label="Open menu">
+          <span class="logo" aria-hidden="true">⚽</span>
+          <span class="brand-text">
+            <b id="mode-title">Daily #1</b>
+            <small id="mode-sub">New kicks in –</small>
+          </span>
+          <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+        </button>
+        <div class="hud-right">
+          <div class="chip score"><small>PTS</small><b id="score">0</b></div>
+          <button class="chip icon" id="btn-card" aria-label="Scorecard">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>
+          </button>
+        </div>
+      </div>
+      <div class="dots" id="dots" aria-label="Shot results"></div>
+    </header>
+
+    <div class="banner" id="banner">
+      <div class="banner-top"><span class="tag" id="kick-tag">KICK 1/5</span><span id="kick-title">Warm-Up</span></div>
+      <div class="banner-meta">
+        <span id="kick-dist">20 m</span>
+        <span class="sep">•</span>
+        <span class="wind">
+          <svg id="wind-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M6 11l6-6 6 6" /></svg>
+          <span id="wind-label">Calm</span>
+        </span>
+        <span class="sep">•</span>
+        <span id="kick-wall">No wall</span>
+      </div>
+    </div>
+
+    <div class="callout" id="callout" aria-live="polite">
+      <div class="big" id="callout-big"></div>
+      <div class="sub" id="callout-sub"></div>
+    </div>
+
+    <div class="hint" id="hint">
+      <span class="dot"></span><span id="hint-text">Swipe from the ball toward the goal</span>
+    </div>
+
+    <div class="actions" id="actions" hidden>
+      <button class="btn ghost" id="btn-retry">Retry kick</button>
+      <button class="btn primary" id="btn-next">Next kick</button>
+    </div>
+
+    <!-- Menu sheet -->
+    <div class="backdrop" id="menu" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="menu-title">
+        <div class="sheet-head">
+          <h2 id="menu-title">Daily Free Kick</h2>
+          <button class="close" data-close aria-label="Close">✕</button>
+        </div>
+        <div class="seg" role="tablist">
+          <button id="mode-daily" role="tab">Daily 5</button>
+          <button id="mode-practice" role="tab">Practice</button>
+        </div>
+        <div class="toggles">
+          <label class="toggle"><span>Sound</span><input type="checkbox" id="opt-sound" /><i></i></label>
+          <label class="toggle"><span>Vibration</span><input type="checkbox" id="opt-haptics" /><i></i></label>
+          <label class="toggle"><span>Aim guide</span><input type="checkbox" id="opt-guide" /><i></i></label>
+        </div>
+        <div class="menu-actions">
+          <button class="btn ghost" id="btn-howto">How to play</button>
+          <button class="btn ghost" id="btn-card2">Scorecard</button>
+        </div>
+        <p class="fine">New daily kicks at midnight UTC. Everyone gets the same five.</p>
+      </div>
+    </div>
+
+    <!-- Scorecard -->
+    <div class="backdrop" id="card" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="card-title">
+        <div class="sheet-head">
+          <div>
+            <div class="eyebrow" id="card-eyebrow">Match report</div>
+            <h2 id="card-title">Daily #1</h2>
+          </div>
+          <button class="close" data-close aria-label="Close">✕</button>
+        </div>
+        <div class="stats">
+          <div><b id="st-score">0</b><small>Points</small></div>
+          <div><b id="st-goals">0/5</b><small>Goals</small></div>
+          <div><b id="st-streak">0</b><small>Streak</small></div>
+          <div><b id="st-best">0</b><small>Best streak</small></div>
+        </div>
+        <div class="strip" id="card-strip"></div>
+        <ol class="rounds" id="card-rounds"></ol>
+        <p class="fine" id="card-next"></p>
+        <div class="menu-actions">
+          <button class="btn ghost" id="btn-practice">Practice</button>
+          <button class="btn primary" id="btn-share">Share result</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- How to play -->
+    <div class="backdrop" id="howto" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="howto-title">
+        <div class="sheet-head">
+          <h2 id="howto-title">How to play</h2>
+          <button class="close" data-close aria-label="Close">✕</button>
+        </div>
+        <div class="demo" aria-hidden="true">
+          <svg viewBox="0 0 200 150">
+            <rect x="50" y="14" width="100" height="40" rx="2" fill="none" stroke="#f8fafc" stroke-width="3" />
+            <path class="demo-path" d="M100 132 C 60 100, 70 60, 132 30" fill="none" stroke="#38f29d" stroke-width="3" stroke-dasharray="5 6" />
+            <circle cx="100" cy="132" r="7" fill="#f8fafc" />
+            <circle class="demo-finger" r="9" fill="rgba(248,250,252,0.35)" stroke="#f8fafc" stroke-width="2" />
+          </svg>
+        </div>
+        <ul class="howto">
+          <li><b>Swipe</b> from the ball toward where you want the ball to go.</li>
+          <li><b>Curve your swipe</b> to bend the shot. Bow left and it bends back right.</li>
+          <li><b>Swipe faster</b> for more power. Hard shots fly higher, so soften it to dip under the bar.</li>
+          <li><b>Read the wind</b> and the wall. Walls sometimes jump, so you can go under them.</li>
+          <li>Top corners, curlers, rockets and shots off the post earn <b>bonus points</b>.</li>
+        </ul>
+        <div class="menu-actions"><button class="btn primary" data-close>Let's go</button></div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status"></div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

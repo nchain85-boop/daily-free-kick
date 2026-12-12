@@ -1,0 +1,40 @@
+# Daily Free Kick — Project Rules
+
+An arcade free-kick mini-game for phones (and desktop). Five new kicks every
+day, the same for everyone, plus endless practice. Static site, hosted on
+GitHub Pages.
+
+## Rules
+
+1. **No external services or CDNs.** No Google Fonts, analytics, CDN scripts or
+   remote assets. Everything is bundled by Vite. System font stack only.
+   Sounds are synthesised with Web Audio; graphics are drawn on a canvas.
+2. **The daily challenge is seeded from the UTC date** (`src/daily.js`). Never
+   use the device's local date for anything that decides which kicks are played.
+3. **One physics path.** The game, the keeper's prediction and the balance
+   check (`scripts/sim-check.mjs`) all use `src/physics.js`. Keep the
+   simulation deterministic for a given round and launch; no `Math.random()`
+   in physics, rounds or the keeper (use the seeded RNG in `src/rng.js`).
+4. **World units are metres and seconds.** See the axis note in `src/constants.js`.
+5. After changing physics, rounds, aiming or the keeper, run `npm run check`
+   and make sure every daily kick is still scoreable.
+
+## Layout
+
+- `src/constants.js` — dimensions and tuning knobs
+- `src/rounds.js` — daily/practice kick generation (wall, wind, keeper)
+- `src/physics.js` — ball flight (drag, Magnus, wind), bounces, collisions
+- `src/aim.js` — swipe → aim point, power and curl → launch velocity
+- `src/keeper.js` — goalkeeper tracking, dive and save logic
+- `src/shot.js` — one kick: wall, keeper, woodwork, net, outcome and scoring
+- `src/camera.js`, `src/render.js` — perspective camera and canvas drawing
+- `src/audio.js` — procedural sound and vibration
+- `src/storage.js` — localStorage save, streaks
+- `src/main.js` — game loop, input, HUD and menus
+
+## Commands
+
+- `npm install`
+- `npm run dev` — dev server (also on your LAN, for testing on a phone)
+- `npm run build` — production build into `dist/`
+- `npm run check` — headless balance check of the daily kicks

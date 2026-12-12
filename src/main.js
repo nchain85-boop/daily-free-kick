@@ -1,0 +1,726 @@
+import './style.css';
+import { AIM_GAIN, SIM_DT, GOAL_H } from './constants.js';
+import { utcDayKey, dayNumber, msUntilNextDay, formatCountdown } from './daily.js';
+import { dailyRounds, practiceRound } from './rounds.js';
+import { makeBall } from './physics.js';
+import { analyzeSwipe, computeLaunch } from './aim.js';
+import { createKeeper, idleKeeper } from './keeper.js';
+import { createShot, stepShot, isDramatic } from './shot.js';
+import { makeCamera, placeCamera, project, unprojectToGoalPlane } from './camera.js';
+import { drawScene } from './render.js';
+import { Sound, vibrate } from './audio.js';
+import { loadSave, persist, currentStreak, completeDay } from './storage.js';
+import { clamp } from './rng.js';
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('game');
+const ctx = canvas.getContext('2d');
+const DAILY_KICKS = 5;
+const EMOJI = { TOP: '🎯', GOAL: '⚽', WOODWORK: '🟨', SAVED: '🧤', BLOCKED: '🧱', MISS: '⬜' };
+const finePointer = window.matchMedia('(pointer: fine)').matches;
+
+const save = loadSave();
+Sound.setEnabled(save.settings.sound);
+
+const G = {
+  mode: 'daily',
+  dayKey: utcDayKey(),
+  rounds: [],
+  results: [],
+  score: 0,
+  round: null,
+  cam: null,
+  keeper: null,
+  ball: null,
+  shot: null,
+  phase: 'aim', // aim | flight | result | done
+  aim: null,
+  particles: [],
+  time: 0,
+  acc: 0,
+  timeScale: 1,
+  hitStop: 0,
+  shake: 0,
+  postFlash: 0,
+  resultTimer: 0,
+  practiceKicks: 0,
+  practiceGoals: 0,
+};
+
+let W = 0;
+let H = 0;
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (G.round) {
+    const old = G.cam;
+    G.cam = makeCamera(G.round, W, H);
+    if (old) {
+      G.cam.dolly = old.dolly;
+      G.cam.side = old.side;
+      placeCamera(G.cam);
+    }
+  }
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------------------------------------------------------------- modes
+
+function dayRecord() {
+  return save.days[G.dayKey];
+}
+
+function loadDaily() {
+  G.mode = 'daily';
+  G.dayKey = utcDayKey();
+  G.rounds = dailyRounds(G.dayKey);
+  const rec = dayRecord();
+  if (rec && rec.pending) {
+    // The page was closed mid-kick: that kick counts as a miss.
+    rec.results.push({ kind: 'MISS', label: 'ABANDONED', pts: 0, bonuses: [], title: G.rounds[rec.results.length].title });
+    rec.pending = false;
+    finishDayIfDone(rec);
+    persist(save);
+  }
+  G.results = rec ? [...rec.results] : [];
+  G.score = rec ? rec.score : 0;
+  if (G.results.length >= DAILY_KICKS) {
+    setupKick(G.rounds[DAILY_KICKS - 1]);
+    G.phase = 'done';
+    hideAimUi();
+  } else {
+    setupKick(G.rounds[G.results.length]);
+  }
+  renderHud();
+}
+
+let practiceSeed = (Math.random() * 4294967296) >>> 0;
+function loadPractice() {
+  G.mode = 'practice';
+  G.results = [];
+  G.score = 0;
+  G.practiceKicks = 0;
+  G.practiceGoals = 0;
+  nextPracticeRound();
+}
+
+function nextPracticeRound() {
+  practiceSeed = (practiceSeed * 1664525 + 1013904223) >>> 0;
+  setupKick(practiceRound(practiceSeed, G.practiceKicks));
+}
+
+function setupKick(round) {
+  G.round = round;
+  G.cam = makeCamera(round, W, H);
+  G.keeper = createKeeper(round);
+  G.ball = makeBall(round.ball.x, round.ball.z);
+  G.shot = null;
+  G.aim = null;
+  G.phase = 'aim';
+  G.acc = 0;
+  G.timeScale = 1;
+  G.postFlash = 0;
+  G.maxTravel = 0;
+  $('actions').hidden = true;
+  $('banner').classList.remove('hide');
+  const firstKick = G.mode === 'daily' ? G.results.length === 0 : G.practiceKicks === 0;
+  $('hint').classList.toggle('hide', !firstKick);
+  renderHud();
+}
+
+// ---------------------------------------------------------------- input
+
+function pointerPos(e) {
+  return { x: e.clientX, y: e.clientY, t: e.timeStamp || performance.now() };
+}
+
+function ballScreen() {
+  return project(G.cam, G.ball.x, G.ball.y, G.ball.z);
+}
+
+function aimTarget(a) {
+  const bs = ballScreen();
+  if (!bs) return null;
+  const p = unprojectToGoalPlane(G.cam, bs.x + a.cx * AIM_GAIN, bs.y + a.cy * AIM_GAIN);
+  const t = p || { x: 0, y: 6 };
+  return { x: clamp(t.x, -9, 9), y: clamp(t.y, 0.11, 5.5) };
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  Sound.unlock();
+  if (G.phase === 'result') {
+    if (G.mode === 'daily') advance();
+    return;
+  }
+  if (G.phase !== 'aim' || G.aim) return;
+  const goalLine = project(G.cam, 0, 0, 0);
+  if (goalLine && e.clientY < goalLine.y) return; // swipes must start below the goal
+  canvas.setPointerCapture?.(e.pointerId);
+  G.aim = {
+    id: e.pointerId,
+    samples: [pointerPos(e)],
+    target: null,
+    curl: 0,
+    power: 0,
+    showGuide: save.settings.guide,
+  };
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  const a = G.aim;
+  if (!a || e.pointerId !== a.id) return;
+  const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  for (const ev of evs.length ? evs : [e]) a.samples.push(pointerPos(ev));
+  if (a.samples.length > 160) a.samples.splice(1, a.samples.length - 160);
+  const s = analyzeSwipe(a.samples, H);
+  if (s) {
+    a.target = aimTarget(s);
+    a.curl = s.curl;
+    a.power = s.power;
+  }
+});
+
+function endSwipe(e, cancelled) {
+  const a = G.aim;
+  if (!a || e.pointerId !== a.id) return;
+  G.aim = null;
+  if (cancelled) return;
+  a.samples.push(pointerPos(e));
+  const s = analyzeSwipe(a.samples, H);
+  if (!s) {
+    if (a.samples.length > 2) toast(finePointer ? 'Drag up toward the goal and let go' : 'Swipe up toward the goal');
+    return;
+  }
+  shoot(s);
+}
+canvas.addEventListener('pointerup', (e) => endSwipe(e, false));
+canvas.addEventListener('pointercancel', (e) => endSwipe(e, true));
+
+function shoot(s) {
+  const target = aimTarget(s);
+  if (!target) return;
+  const launch = computeLaunch(G.round.ball.x, G.round.ball.z, target, s.power, s.curl);
+  const shot = createShot(G.round, launch);
+  shot.keeper.x0 = G.keeper.hipX;
+  shot.keeper.hipX = G.keeper.hipX;
+  G.shot = shot;
+  G.keeper = shot.keeper;
+  G.ball = shot.ball;
+  G.phase = 'flight';
+  G.acc = 0;
+  hideAimUi();
+  Sound.kick(s.power);
+  vibrate(12, save.settings.haptics);
+  if (G.mode === 'daily') {
+    const rec = save.days[G.dayKey] || (save.days[G.dayKey] = { results: [], score: 0, completed: false });
+    rec.pending = true;
+    persist(save);
+  }
+}
+
+function hideAimUi() {
+  $('hint').classList.add('hide');
+  $('banner').classList.add('hide');
+}
+
+// ---------------------------------------------------------------- results
+
+function onOutcome(o) {
+  G.phase = 'result';
+  G.resultTimer = o.kind === 'GOAL' ? 2.4 : 1.9;
+  const goal = o.kind === 'GOAL';
+  const color = goal ? '#38f29d' : o.kind === 'WOODWORK' ? '#fbbf24' : o.kind === 'MISS' ? '#cbd5e1' : '#fb7185';
+  const subs = [];
+  if (o.pts) subs.push({ text: `+${o.pts}`, pts: true });
+  for (const b of o.bonuses) if (`${b}!` !== o.label) subs.push({ text: b });
+  showCallout(o.label, color, subs);
+
+  if (goal) {
+    Sound.goal(o.top);
+    vibrate([20, 40, 60], save.settings.haptics);
+    burstConfetti();
+  } else if (o.near || o.kind === 'WOODWORK') {
+    Sound.ooh();
+  } else if (o.kind === 'MISS') {
+    Sound.groan();
+  }
+
+  const entry = {
+    kind: o.kind, label: o.label, pts: o.pts, bonuses: o.bonuses, top: !!o.top, title: G.round.title,
+  };
+  if (G.mode === 'daily') {
+    G.results.push(entry);
+    G.score += o.pts;
+    const rec = save.days[G.dayKey] || (save.days[G.dayKey] = { results: [], score: 0, completed: false });
+    rec.results = [...G.results];
+    rec.score = G.score;
+    rec.pending = false;
+    finishDayIfDone(rec);
+    persist(save);
+  } else {
+    G.practiceKicks++;
+    if (goal) G.practiceGoals++;
+    G.score += o.pts;
+    save.practice.kicks++;
+    if (goal) save.practice.goals++;
+    persist(save);
+    $('actions').hidden = false;
+  }
+  if (o.pts) {
+    const chip = document.querySelector('.chip.score');
+    chip.classList.remove('bump');
+    void chip.offsetWidth;
+    chip.classList.add('bump');
+  }
+  renderHud();
+}
+
+function finishDayIfDone(rec) {
+  rec.score = rec.results.reduce((s, r) => s + r.pts, 0);
+  if (rec.results.length >= DAILY_KICKS && !rec.completed) {
+    rec.completed = true;
+    completeDay(save, G.dayKey);
+  }
+}
+
+function advance() {
+  if (G.phase !== 'result') return;
+  hideCallout();
+  if (G.mode === 'daily') {
+    if (utcDayKey() !== G.dayKey && G.results.length < DAILY_KICKS) {
+      toast('New daily kicks are here!');
+      loadDaily();
+      return;
+    }
+    if (G.results.length >= DAILY_KICKS) {
+      G.phase = 'done';
+      openCard();
+    } else {
+      setupKick(G.rounds[G.results.length]);
+    }
+  } else {
+    nextPracticeRound();
+  }
+}
+
+$('btn-next').addEventListener('click', advance);
+$('btn-retry').addEventListener('click', () => {
+  if (G.mode !== 'practice') return;
+  hideCallout();
+  setupKick(G.round);
+});
+
+// ---------------------------------------------------------------- fx
+
+function burstConfetti() {
+  const c = G.shot && G.shot.crossed;
+  const p = c ? project(G.cam, c.x, c.y, 0) : { x: W / 2, y: H * 0.35 };
+  const cols = ['#38f29d', '#fbbf24', '#38bdf8', '#f8fafc', '#fb7185', '#a78bfa'];
+  for (let i = 0; i < 90; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = 120 + Math.random() * 380;
+    G.particles.push({
+      x: p.x, y: p.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 260,
+      rot: Math.random() * 6, vr: (Math.random() - 0.5) * 14, size: 5 + Math.random() * 6,
+      color: cols[i % cols.length], life: 1.6 + Math.random() * 0.8, max: 2.4, g: 620,
+    });
+  }
+}
+
+function sparks(x, y, z) {
+  const p = project(G.cam, x, y, z);
+  if (!p) return;
+  for (let i = 0; i < 18; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = 80 + Math.random() * 220;
+    G.particles.push({
+      x: p.x, y: p.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, rot: a, vr: 0,
+      size: 6, color: '#fde68a', life: 0.35 + Math.random() * 0.2, max: 0.5, g: 300,
+    });
+  }
+}
+
+function handleEvents(shot) {
+  for (const ev of shot.events) {
+    switch (ev.type) {
+      case 'bounce': Sound.bounce(Math.abs(ev.v)); break;
+      case 'wall':
+        Sound.wall();
+        G.shake = Math.max(G.shake, 0.35);
+        G.hitStop = 0.05;
+        vibrate(25, save.settings.haptics);
+        break;
+      case 'keeper':
+        Sound.save(ev.kind);
+        G.shake = Math.max(G.shake, 0.45);
+        G.hitStop = 0.07;
+        vibrate(30, save.settings.haptics);
+        break;
+      case 'post':
+        Sound.post();
+        G.shake = Math.max(G.shake, 0.7);
+        G.hitStop = 0.08;
+        G.postFlash = 1;
+        sparks(shot.ball.x, shot.ball.y, 0);
+        vibrate([30, 30, 30], save.settings.haptics);
+        break;
+      case 'net': Sound.net(); break;
+      default:
+    }
+  }
+  shot.events.length = 0;
+}
+
+// ---------------------------------------------------------------- loop
+
+let last = performance.now();
+function frame(now) {
+  const rdt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  G.time += rdt;
+
+  if (G.phase === 'aim' || G.phase === 'done') idleKeeper(G.keeper, G.time);
+
+  const shot = G.shot;
+  if (shot && (G.phase === 'flight' || G.phase === 'result')) {
+    if (G.hitStop > 0) {
+      G.hitStop -= rdt;
+    } else {
+      const target = G.phase === 'flight' && isDramatic(shot) ? 0.3 : 1;
+      G.timeScale += (target - G.timeScale) * Math.min(1, rdt * (target < G.timeScale ? 14 : 4));
+      G.acc += rdt * G.timeScale;
+      let guard = 0;
+      while (G.acc >= SIM_DT && guard++ < 400) {
+        stepShot(shot, SIM_DT);
+        G.acc -= SIM_DT;
+        if (shot.events.length) handleEvents(shot);
+        if (shot.outcome && G.phase === 'flight') onOutcome(shot.outcome);
+      }
+    }
+    // Camera follows the ball a little.
+    const travelled = G.round.ball.z - G.ball.z;
+    G.maxTravel = Math.max(G.maxTravel || 0, travelled);
+    const dollyT = clamp(G.maxTravel * 0.2, 0, 3);
+    const sideT = clamp((G.ball.x - G.round.ball.x) * 0.12, -1.5, 1.5);
+    G.cam.dolly += (dollyT - G.cam.dolly) * Math.min(1, rdt * 2.5);
+    G.cam.side += (sideT - G.cam.side) * Math.min(1, rdt * 2.5);
+    placeCamera(G.cam);
+  }
+
+  if (G.phase === 'result' && G.mode === 'daily') {
+    G.resultTimer -= rdt;
+    if (G.resultTimer <= 0) advance();
+  }
+
+  G.cam.shakeX = (Math.random() - 0.5) * G.shake * 14;
+  G.cam.shakeY = (Math.random() - 0.5) * G.shake * 10;
+  G.shake *= Math.exp(-rdt * 7);
+  if (G.shake < 0.01) G.shake = 0;
+  G.postFlash = Math.max(0, G.postFlash - rdt * 2.5);
+
+  for (const p of G.particles) {
+    p.vy += p.g * rdt;
+    p.x += p.vx * rdt;
+    p.y += p.vy * rdt;
+    p.vx *= 0.985;
+    p.rot += p.vr * rdt;
+    p.life -= rdt;
+  }
+  G.particles = G.particles.filter((p) => p.life > 0);
+
+  drawScene(ctx, {
+    cam: G.cam,
+    round: G.round,
+    keeper: G.keeper,
+    ball: G.ball,
+    shot: G.shot,
+    aim: G.phase === 'aim' ? G.aim : null,
+    particles: G.particles,
+    postFlash: G.postFlash,
+  });
+  requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- HUD
+
+function emojiFor(r) {
+  if (r.kind === 'GOAL') return r.top ? EMOJI.TOP : EMOJI.GOAL;
+  return EMOJI[r.kind] || EMOJI.MISS;
+}
+
+function windText(r) {
+  if (r.wind.speed < 0.5) return { text: 'Calm', angle: 0 };
+  const c = G.cam;
+  const wr = r.wind.x * c.rx + r.wind.z * c.rz;
+  const wf = r.wind.x * c.fx + r.wind.z * c.fz;
+  return { text: `${Math.round(r.wind.speed * 2.237)} mph`, angle: (Math.atan2(wr, wf) * 180) / Math.PI };
+}
+
+function renderHud() {
+  const daily = G.mode === 'daily';
+  $('mode-title').textContent = daily ? `Daily #${dayNumber(G.dayKey)}` : 'Practice';
+  $('mode-sub').textContent = daily
+    ? `New kicks in ${formatCountdown(msUntilNextDay())}`
+    : `${G.practiceGoals}/${G.practiceKicks} scored`;
+  $('score').textContent = String(G.score);
+
+  const dots = $('dots');
+  dots.classList.toggle('practice', !daily);
+  if (daily) {
+    dots.innerHTML = '';
+    for (let i = 0; i < DAILY_KICKS; i++) {
+      const s = document.createElement('span');
+      const r = G.results[i];
+      s.textContent = r ? emojiFor(r) : String(i + 1);
+      if (!r && i === G.results.length && G.phase !== 'done') s.className = 'now';
+      dots.appendChild(s);
+    }
+  } else {
+    dots.innerHTML = `<span>Kick ${G.practiceKicks + (G.phase === 'result' ? 0 : 1)}</span>`;
+  }
+
+  const r = G.round;
+  if (r) {
+    $('kick-tag').textContent = daily ? `KICK ${Math.min(G.results.length + 1, DAILY_KICKS)}/${DAILY_KICKS}` : 'PRACTICE';
+    $('kick-title').textContent = r.title;
+    $('kick-dist').textContent = `${Math.round(r.dist)} m`;
+    const w = windText(r);
+    $('wind-label').textContent = w.text;
+    $('wind-arrow').style.transform = `rotate(${w.angle}deg)`;
+    $('wind-arrow').style.opacity = r.wind.speed < 0.5 ? '0.35' : '1';
+    const n = r.wall.players.length;
+    $('kick-wall').textContent = n ? `${n}-man wall` : 'No wall';
+  }
+  $('hint-text').textContent = finePointer
+    ? 'Drag from the ball toward the goal. Flick fast for power'
+    : 'Swipe from the ball toward the goal';
+  $('btn-retry').hidden = G.mode !== 'practice';
+}
+
+let calloutTimer = 0;
+function showCallout(text, color, subs) {
+  const el = $('callout');
+  $('callout-big').textContent = text;
+  $('callout-big').style.color = color;
+  $('callout-sub').innerHTML = '';
+  for (const s of subs) {
+    const span = document.createElement('span');
+    span.textContent = s.text;
+    if (s.pts) span.className = 'pts';
+    $('callout-sub').appendChild(span);
+  }
+  el.classList.add('show');
+  clearTimeout(calloutTimer);
+  calloutTimer = setTimeout(hideCallout, 1800);
+}
+
+function hideCallout() {
+  $('callout').classList.remove('show');
+}
+
+let toastTimer = 0;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+// ---------------------------------------------------------------- sheets
+
+function openSheet(id) {
+  for (const s of ['menu', 'card', 'howto']) $(s).hidden = s !== id;
+}
+
+function closeSheets() {
+  for (const s of ['menu', 'card', 'howto']) $(s).hidden = true;
+  if (!save.seenTutorial) {
+    save.seenTutorial = true;
+    persist(save);
+  }
+}
+
+document.querySelectorAll('.backdrop').forEach((b) => {
+  b.addEventListener('click', (e) => {
+    if (e.target === b || e.target.closest('[data-close]')) closeSheets();
+  });
+});
+
+function openMenu() {
+  $('mode-daily').classList.toggle('on', G.mode === 'daily');
+  $('mode-practice').classList.toggle('on', G.mode === 'practice');
+  $('opt-sound').checked = save.settings.sound;
+  $('opt-haptics').checked = save.settings.haptics;
+  $('opt-guide').checked = save.settings.guide;
+  openSheet('menu');
+}
+
+function canSwitch() {
+  if (G.mode === 'daily' && G.phase === 'flight') {
+    toast('Let this kick finish first');
+    return false;
+  }
+  return true;
+}
+
+$('btn-menu').addEventListener('click', openMenu);
+$('mode-daily').addEventListener('click', () => {
+  if (!canSwitch()) return;
+  closeSheets();
+  hideCallout();
+  loadDaily();
+  if (G.phase === 'done') openCard();
+});
+$('mode-practice').addEventListener('click', () => {
+  if (!canSwitch()) return;
+  closeSheets();
+  hideCallout();
+  loadPractice();
+});
+$('btn-practice').addEventListener('click', () => {
+  if (!canSwitch()) return;
+  closeSheets();
+  hideCallout();
+  loadPractice();
+});
+$('opt-sound').addEventListener('change', (e) => {
+  save.settings.sound = e.target.checked;
+  Sound.setEnabled(save.settings.sound);
+  persist(save);
+});
+$('opt-haptics').addEventListener('change', (e) => {
+  save.settings.haptics = e.target.checked;
+  persist(save);
+});
+$('opt-guide').addEventListener('change', (e) => {
+  save.settings.guide = e.target.checked;
+  persist(save);
+});
+$('btn-howto').addEventListener('click', () => openSheet('howto'));
+$('btn-card').addEventListener('click', openCard);
+$('btn-card2').addEventListener('click', openCard);
+
+function openCard() {
+  const key = G.dayKey;
+  const rec = save.days[key];
+  const results = rec ? rec.results : [];
+  const rounds = G.mode === 'daily' ? G.rounds : dailyRounds(key);
+  $('card-eyebrow').textContent = rec && rec.completed ? 'Full time' : 'In progress';
+  $('card-title').textContent = `Daily #${dayNumber(key)}`;
+  $('st-score').textContent = String(rec ? rec.score : 0);
+  $('st-goals').textContent = `${results.filter((r) => r.kind === 'GOAL').length}/${DAILY_KICKS}`;
+  $('st-streak').textContent = String(currentStreak(save, key));
+  $('st-best').textContent = String(save.streak.best);
+  $('card-strip').textContent = results.map(emojiFor).join('') + '·'.repeat(DAILY_KICKS - results.length);
+  const list = $('card-rounds');
+  list.innerHTML = '';
+  for (let i = 0; i < DAILY_KICKS; i++) {
+    const r = results[i];
+    const li = document.createElement('li');
+    if (!r) li.className = 'pending';
+    const left = document.createElement('span');
+    left.className = 'r-left';
+    left.innerHTML = `<span>${r ? emojiFor(r) : '·'}</span><span></span>`;
+    left.lastChild.textContent = `${i + 1}. ${rounds[i].title}`;
+    const right = document.createElement('span');
+    right.className = 'r-right';
+    right.textContent = r ? `${r.pts} pts` : 'To play';
+    if (r && r.bonuses.length) {
+      const sm = document.createElement('small');
+      sm.textContent = r.bonuses.join(' · ');
+      right.appendChild(sm);
+    } else if (r) {
+      const sm = document.createElement('small');
+      sm.style.color = 'var(--muted)';
+      sm.textContent = r.label.toLowerCase();
+      right.appendChild(sm);
+    }
+    li.append(left, right);
+    list.appendChild(li);
+  }
+  $('card-next').textContent = `Next daily in ${formatCountdown(msUntilNextDay())} · resets at midnight UTC`;
+  $('btn-share').disabled = !results.length;
+  openSheet('card');
+}
+
+function shareText() {
+  const rec = save.days[G.dayKey];
+  const results = rec ? rec.results : [];
+  const goals = results.filter((r) => r.kind === 'GOAL').length;
+  const streak = currentStreak(save, G.dayKey);
+  const url = `${location.origin}${location.pathname}`;
+  return [
+    `Daily Free Kick #${dayNumber(G.dayKey)}`,
+    results.map(emojiFor).join(''),
+    `${rec ? rec.score : 0} pts · ${goals}/${DAILY_KICKS} goals${streak > 1 ? ` · 🔥${streak}` : ''}`,
+    url,
+  ].join('\n');
+}
+
+$('btn-share').addEventListener('click', async () => {
+  const text = shareText();
+  if (navigator.share && !finePointer) {
+    try {
+      await navigator.share({ text });
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Result copied, paste it anywhere');
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    toast(ok ? 'Result copied, paste it anywhere' : 'Could not copy');
+  }
+});
+
+// ---------------------------------------------------------------- keys & timers
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeSheets();
+  if ((e.key === ' ' || e.key === 'Enter') && G.phase === 'result') {
+    e.preventDefault();
+    advance();
+  }
+  if ((e.key === 'r' || e.key === 'R') && G.mode === 'practice' && G.phase === 'result') {
+    hideCallout();
+    setupKick(G.round);
+  }
+});
+
+setInterval(() => {
+  if (G.mode === 'daily' && utcDayKey() !== G.dayKey && (G.phase === 'aim' || G.phase === 'done')) {
+    closeSheets();
+    toast('New daily kicks are here!');
+    loadDaily();
+  }
+  renderHud();
+}, 20000);
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) last = performance.now();
+});
+
+// ---------------------------------------------------------------- boot
+
+loadDaily();
+if (!save.seenTutorial) openSheet('howto');
+else if (G.phase === 'done') openCard();
+requestAnimationFrame(frame);
+
+// Exposed for automated tests only.
+window.__dfk = { G, shoot, analyzeSwipe, GOAL_H };

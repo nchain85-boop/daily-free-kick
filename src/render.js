@@ -1,4 +1,4 @@
-import { toCam, camToScreen, project } from './camera.js';
+import { toCam, camToScreen, project, horizonY } from './camera.js';
 import {
   BALL_R, GOAL_HALF_W, GOAL_H, POST_R, NET_DEPTH, KEEPER_Z, PLAYER_R,
 } from './constants.js';
@@ -8,6 +8,38 @@ import { POSES, blend, drawFigure } from './figure.js';
 import { mulberry32 } from './rng.js';
 
 const NEAR = 0.25;
+
+export const THEMES = {
+  night: {
+    sky: ['#050d14', '#0d2231', '#183a4b'], ground: ['#0f3d22', '#1d6b37'],
+    stand: '#08131b', track: '#0c2a1a', screenLights: true, towerGlow: true, tint: null, snow: false,
+  },
+  dusk: {
+    sky: ['#1e1b4b', '#9a3412', '#fdba74'], ground: ['#2c4a1c', '#477f33'],
+    stand: '#1c1412', track: '#2b2416', screenLights: false, towerGlow: false, tint: 'rgba(251, 146, 60, 0.09)', snow: false,
+  },
+  day: {
+    sky: ['#2563eb', '#60a5fa', '#dbeafe'], ground: ['#2f7d3a', '#43a04c'],
+    stand: '#1e293b', track: '#365314', screenLights: false, towerGlow: false, tint: 'rgba(255, 255, 255, 0.04)', snow: false,
+  },
+  snow: {
+    sky: ['#0b1220', '#1e293b', '#475569'], ground: ['#36553f', '#5f8a6c'],
+    stand: '#0f172a', track: '#cbd5e1', screenLights: true, towerGlow: true, tint: 'rgba(226, 232, 240, 0.06)', snow: true,
+  },
+};
+let T = THEMES.night;
+
+function rgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
+
+function mixHex(a, b, t) {
+  const p = parseInt(a.slice(1), 16);
+  const q = parseInt(b.slice(1), 16);
+  const ch = (sh) => Math.round(((p >> sh) & 255) + ((((q >> sh) & 255) - ((p >> sh) & 255)) * t));
+  return `#${((1 << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).slice(1)}`;
+}
 
 // ---------- clipping helpers (camera space, near plane) ----------
 function clipPoly(pts) {
@@ -174,14 +206,14 @@ function texturedPlane(ctx, cam, tex, ax, az, bx, bz, y0, y1, strips, u0 = 0, u1
 // ---------- scene ----------
 function drawSky(ctx, cam) {
   const { W, H } = cam;
-  const horizon = cam.cy + cam.shakeY;
+  const horizon = Math.max(-H, Math.min(H * 2, horizonY(cam)));
   const g = ctx.createLinearGradient(0, 0, 0, horizon);
-  g.addColorStop(0, '#050d14');
-  g.addColorStop(0.7, '#0d2231');
-  g.addColorStop(1, '#183a4b');
+  g.addColorStop(0, T.sky[0]);
+  g.addColorStop(0.7, T.sky[1]);
+  g.addColorStop(1, T.sky[2]);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, horizon + 2);
-  for (const [lx, ly] of [[W * 0.14, H * 0.07], [W * 0.86, H * 0.07]]) {
+  for (const [lx, ly] of cam.free || !T.screenLights ? [] : [[W * 0.14, H * 0.07], [W * 0.86, H * 0.07]]) {
     const r = Math.min(W, H) * 0.32;
     const glow = ctx.createRadialGradient(lx, ly, 2, lx, ly, r);
     glow.addColorStop(0, 'rgba(236, 248, 255, 0.55)');
@@ -196,16 +228,16 @@ function drawSky(ctx, cam) {
     for (let i = 0; i < 4; i++) ctx.fillRect(lx - 22 + i * 12, ly - 6, 9, 6);
     for (let i = 0; i < 4; i++) ctx.fillRect(lx - 22 + i * 12, ly + 2, 9, 6);
   }
-  const ground = ctx.createLinearGradient(0, horizon, 0, H);
-  ground.addColorStop(0, '#0f3d22');
-  ground.addColorStop(1, '#1d6b37');
+  const ground = ctx.createLinearGradient(0, Math.max(0, horizon), 0, H);
+  ground.addColorStop(0, T.ground[0]);
+  ground.addColorStop(1, T.ground[1]);
   ctx.fillStyle = ground;
-  ctx.fillRect(0, horizon, W, H - horizon);
+  ctx.fillRect(0, Math.max(0, horizon), W, H - Math.max(0, horizon));
 }
 
 function drawPitch(ctx, cam) {
   // Mowing stripes parallel to the goal line.
-  for (let k = -1; k < 14; k++) {
+  for (let k = -1; k < 20; k++) {
     if (k % 2) continue;
     const z0 = k * 5.5;
     const z1 = z0 + 5.5;
@@ -215,11 +247,22 @@ function drawPitch(ctx, cam) {
   for (let i = -8; i < 8; i++) {
     if (i % 2) continue;
     const x0 = i * 6;
-    fillPoly(ctx, cam, [[x0, 0, -5.5], [x0 + 6, 0, -5.5], [x0 + 6, 0, 70], [x0, 0, 70]], 'rgba(0,0,0,0.045)');
+    fillPoly(ctx, cam, [[x0, 0, -5.5], [x0 + 6, 0, -5.5], [x0 + 6, 0, 110], [x0, 0, 110]], 'rgba(0,0,0,0.045)');
   }
   const L = '#c9dccf';
   const w = 0.1;
   worldLine(ctx, cam, [-34, 0, 0], [34, 0, 0], w, L, 16);
+  // Touchlines, halfway line, far goal line and centre circle.
+  worldLine(ctx, cam, [-34, 0, 0], [-34, 0, 105], w, L, 24);
+  worldLine(ctx, cam, [34, 0, 0], [34, 0, 105], w, L, 24);
+  worldLine(ctx, cam, [-34, 0, 52.5], [34, 0, 52.5], w, L, 16);
+  worldLine(ctx, cam, [-34, 0, 105], [34, 0, 105], w, L, 16);
+  const cc = [];
+  for (let i = 0; i <= 32; i++) {
+    const a = (i / 32) * Math.PI * 2;
+    cc.push([Math.sin(a) * 9.15, 0, 52.5 + Math.cos(a) * 9.15]);
+  }
+  for (let i = 0; i < cc.length - 1; i++) worldLine(ctx, cam, cc[i], cc[i + 1], w, L, 1);
   const box = (hw, d) => {
     worldLine(ctx, cam, [-hw, 0, 0], [-hw, 0, d], w, L, 8);
     worldLine(ctx, cam, [hw, 0, 0], [hw, 0, d], w, L, 8);
@@ -246,35 +289,106 @@ function drawPitch(ctx, cam) {
 
 const flashes = [];
 
+// The bowl: four stands meeting at the corners. Each is a vertical wall of
+// crowd under a roof, described by its two ends as seen from the pitch.
+const BACK = -34;
+const FAR = 113;
+const SIDE = 42;
+const STANDS = [
+  { a: [-SIDE, BACK], b: [SIDE, BACK], main: true }, // behind the goal
+  { a: [SIDE, BACK], b: [SIDE, FAR] }, // right touchline
+  { a: [SIDE, FAR], b: [-SIDE, FAR] }, // far end
+  { a: [-SIDE, FAR], b: [-SIDE, BACK] }, // left touchline
+];
+const TOWERS = [[-SIDE - 4, BACK - 4], [SIDE + 4, BACK - 4], [SIDE + 4, FAR + 4], [-SIDE - 4, FAR + 4]];
+
+function standQuad(st, y0, y1, out = 0) {
+  // Optional outward offset (for the roof), away from the pitch centre.
+  const [ax, az] = st.a;
+  const [bx, bz] = st.b;
+  const nx = -(bz - az);
+  const nz = bx - ax;
+  const nl = Math.hypot(nx, nz);
+  const ox = (-nx / nl) * out;
+  const oz = (-nz / nl) * out;
+  return [[ax + ox, y0, az + oz], [bx + ox, y0, bz + oz], [bx + ox, y1, bz + oz], [ax + ox, y1, az + oz]];
+}
+
 function drawStands(ctx, cam, crowd) {
   crowdTex ||= makeCrowd();
   boardTex ||= makeBoard();
-  const z = -34;
   const ex = crowd ? crowd.excite : 0;
   const time = crowd ? crowd.time : 0;
-  fillPoly(ctx, cam, [[-90, 0, z], [90, 0, z], [90, 16, z], [-90, 16, z]], '#08131b');
-  // Lower and upper tiers bounce when the crowd is excited.
-  const strips = 48;
-  for (let tier = 0; tier < 2; tier++) {
-    const y0 = tier ? 8.2 : 1.2;
-    const y1 = tier ? 15 : 7.2;
-    for (let i = 0; i < strips; i++) {
-      const a = -90 + (180 * i) / strips;
-      const b = -90 + (180 * (i + 1)) / strips;
-      const hop = ex * 0.35 * Math.abs(Math.sin(time * 9 + i * 0.9 + tier));
-      texturedWall(ctx, cam, crowdTex, a, b, y0 + hop, y1 + hop, z, 1, i / strips, (i + 1) / strips, tier ? 0 : 0.5, tier ? 0.5 : 1);
-    }
+
+  // Running track / apron between the pitch and the stands.
+  fillPoly(ctx, cam, [[-SIDE, 0, BACK], [SIDE, 0, BACK], [SIDE, 0, -6], [-SIDE, 0, -6]], T.track);
+  fillPoly(ctx, cam, [[-SIDE, 0, FAR], [SIDE, 0, FAR], [SIDE, 0, 109], [-SIDE, 0, 109]], T.track);
+  fillPoly(ctx, cam, [[-SIDE, 0, -6], [-38, 0, -6], [-38, 0, 109], [-SIDE, 0, 109]], T.track);
+  fillPoly(ctx, cam, [[38, 0, -6], [SIDE, 0, -6], [SIDE, 0, 109], [38, 0, 109]], T.track);
+
+  // Floodlight towers in the corners.
+  for (const [tx, tz] of TOWERS) {
+    worldLine(ctx, cam, [tx, 0, tz], [tx, 34, tz], 0.9, '#111c26', 3);
+    const head = project(cam, tx, 35, tz);
+    if (!head) continue;
+    const w = 7 * head.s;
+    const h = 3 * head.s;
+    ctx.fillStyle = '#e2f2ff';
+    ctx.fillRect(head.x - w / 2, head.y - h / 2, w, h);
+    if (!T.towerGlow) continue;
+    const r = Math.max(30, 40 * head.s);
+    const g = ctx.createRadialGradient(head.x, head.y, 2, head.x, head.y, r);
+    g.addColorStop(0, 'rgba(236, 248, 255, 0.55)');
+    g.addColorStop(1, 'rgba(236, 248, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(head.x - r, head.y - r, r * 2, r * 2);
   }
-  // Ring of advertising between the tiers
-  texturedWall(ctx, cam, boardTex, -90, 90, 7.3, 8.1, z, 36);
-  fillPoly(ctx, cam, [[-90, 15, z], [90, 15, z], [90, 18, z], [-90, 18, z]], '#04090d');
-  // Camera flashes
+
+  const order = STANDS.map((st) => {
+    const mx = (st.a[0] + st.b[0]) / 2;
+    const mz = (st.a[1] + st.b[1]) / 2;
+    return { st, d: Math.hypot(mx - cam.x, mz - cam.z) };
+  }).sort((p, q) => q.d - p.d);
+  for (const { st } of order) {
+    fillPoly(ctx, cam, standQuad(st, 0, 15.5), T.stand);
+    const strips = st.main ? 40 : 30;
+    for (let tier = 0; tier < 2; tier++) {
+      const y0 = tier ? 8.2 : 1.2;
+      const y1 = tier ? 14.6 : 7.2;
+      for (let i = 0; i < strips; i++) {
+        const t0 = i / strips;
+        const t1 = (i + 1) / strips;
+        const hop = ex * 0.35 * Math.abs(Math.sin(time * 9 + i * 0.9 + tier));
+        const ax = st.a[0] + (st.b[0] - st.a[0]) * t0;
+        const az = st.a[1] + (st.b[1] - st.a[1]) * t0;
+        const bx = st.a[0] + (st.b[0] - st.a[0]) * t1;
+        const bz = st.a[1] + (st.b[1] - st.a[1]) * t1;
+        texturedPlane(ctx, cam, crowdTex, ax, az, bx, bz, y0 + hop, y1 + hop, 1, t0, t1, tier ? 0 : 0.5, tier ? 0.5 : 1);
+      }
+    }
+    // Ad ring between the tiers, and LED boards at pitch level.
+    texturedPlane(ctx, cam, boardTex, st.a[0], st.a[1], st.b[0], st.b[1], 7.3, 8.1, 30);
+    // Roof: fascia with a row of lights, then the underside.
+    fillPoly(ctx, cam, standQuad(st, 14.6, 16.2), '#05090d');
+    const [ax, az] = st.a;
+    const [bx, bz] = st.b;
+    const n = 26;
+    for (let i = 0; i <= n; i++) {
+      const p = project(cam, ax + ((bx - ax) * i) / n, 15.4, az + ((bz - az) * i) / n);
+      if (!p) continue;
+      ctx.fillStyle = 'rgba(240, 249, 255, 0.9)';
+      ctx.fillRect(p.x - 1, p.y - 1, Math.max(2, 0.6 * p.s), Math.max(1.5, 0.25 * p.s));
+    }
+    fillPoly(ctx, cam, [...standQuad(st, 16.2, 16.2).slice(0, 2), ...standQuad(st, 19, 19, 14).slice(0, 2).reverse()], '#03070a');
+  }
+
+  // Camera flashes in the stand behind the goal.
   const rate = 3 + ex * 60;
   if (Math.random() < rate / 60) {
-    flashes.push({ x: -60 + Math.random() * 120, y: 1.5 + Math.random() * 13, life: 0.12 + Math.random() * 0.1 });
+    flashes.push({ x: -40 + Math.random() * 80, y: 1.5 + Math.random() * 13, life: 0.12 + Math.random() * 0.1 });
   }
   for (const f of flashes) {
-    const p = project(cam, f.x, f.y, z + 0.1);
+    const p = project(cam, f.x, f.y, BACK + 0.1);
     f.life -= 1 / 60;
     if (!p || f.life <= 0) continue;
     ctx.fillStyle = `rgba(255,255,255,${Math.min(1, f.life * 8)})`;
@@ -283,17 +397,11 @@ function drawStands(ctx, cam, crowd) {
     ctx.fill();
   }
   for (let i = flashes.length - 1; i >= 0; i--) if (flashes[i].life <= 0) flashes.splice(i, 1);
-  // Side stands along both touchlines.
-  for (const sx of [-42, 42]) {
-    const a = sx < 0 ? [sx, 70] : [sx, -30];
-    const b = sx < 0 ? [sx, -30] : [sx, 70];
-    fillPoly(ctx, cam, [[sx, 0, -30], [sx, 0, 70], [sx, 14, 70], [sx, 14, -30]], '#08131b');
-    texturedPlane(ctx, cam, crowdTex, a[0], a[1], b[0], b[1], 1.2, 13, 30);
-    fillPoly(ctx, cam, [[sx * 0.98, 0, -30], [sx * 0.98, 0, 70], [sx * 0.98, 1.0, 70], [sx * 0.98, 1.0, -30]], '#04241c');
-  }
-  // Dark track between the pitch and the stand.
-  fillPoly(ctx, cam, [[-90, 0, -8], [90, 0, -8], [90, 0, z], [-90, 0, z]], '#0c2a1a');
+
+  // Pitch-side LED boards: behind the goal and down both touchlines.
   texturedWall(ctx, cam, boardTex, -30, 30, 0, 0.9, -4.5, 30);
+  texturedPlane(ctx, cam, boardTex, 37, -4, 37, 108, 0, 0.9, 40);
+  texturedPlane(ctx, cam, boardTex, -37, 108, -37, -4, 0, 0.9, 40);
 }
 
 function netDisp(net, t, x, y, z) {
@@ -425,14 +533,18 @@ function drawDefender(ctx, cam, p, i, jy, look, view) {
   drawFigure(ctx, cam, pose, { x: p.x + sway, y: jy + 0.97, z: p.z }, theta + sway, look);
 }
 
-function drawBall(ctx, cam, b, trail) {
+function drawBall(ctx, cam, b, trail, style, trailStyle) {
+  const cols = trailStyle ? trailStyle.colors : ['#38f29d'];
   if (trail && trail.length > 1) {
     for (let i = 1; i < trail.length; i++) {
       const a = project(cam, trail[i - 1].x, trail[i - 1].y, trail[i - 1].z);
       const c = project(cam, trail[i].x, trail[i].y, trail[i].z);
       if (!a || !c) continue;
       const t = i / trail.length;
-      ctx.strokeStyle = `rgba(56, 242, 157, ${t * 0.45})`;
+      const ci = t * (cols.length - 1);
+      const c0 = cols[Math.floor(ci)];
+      const c1 = cols[Math.min(cols.length - 1, Math.floor(ci) + 1)];
+      ctx.strokeStyle = rgba(mixHex(c0, c1, ci - Math.floor(ci)), t * 0.55);
       ctx.lineWidth = Math.max(1, BALL_R * c.s * 1.4 * t);
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -444,10 +556,20 @@ function drawBall(ctx, cam, b, trail) {
   const p = project(cam, b.x, b.y, b.z);
   if (!p) return;
   const r = Math.max(2.5, BALL_R * p.s);
+  const st = style || { base: '#ffffff', panel: '#111827' };
+  if (st.glow) {
+    const halo = ctx.createRadialGradient(p.x, p.y, r * 0.8, p.x, p.y, r * 2.6);
+    halo.addColorStop(0, rgba(st.glow, 0.45));
+    halo.addColorStop(1, rgba(st.glow, 0));
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r * 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
   const g = ctx.createRadialGradient(p.x - r * 0.35, p.y - r * 0.4, r * 0.1, p.x, p.y, r);
-  g.addColorStop(0, '#ffffff');
-  g.addColorStop(0.7, '#e2e8f0');
-  g.addColorStop(1, '#8a99ad');
+  g.addColorStop(0, mixHex(st.base, '#ffffff', 0.55));
+  g.addColorStop(0.7, st.base);
+  g.addColorStop(1, mixHex(st.base, '#0f172a', 0.45));
   ctx.fillStyle = g;
   ctx.beginPath();
   ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -457,11 +579,23 @@ function drawBall(ctx, cam, b, trail) {
   ctx.beginPath();
   ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
   ctx.clip();
-  ctx.fillStyle = '#111827';
-  ctx.strokeStyle = 'rgba(17, 24, 39, 0.45)';
+  ctx.fillStyle = st.panel;
+  ctx.strokeStyle = rgba(st.panel, 0.5);
   ctx.lineWidth = Math.max(0.6, r * 0.06);
   const spinA = b.rot;
   const wob = Math.sin(b.rot * 0.6) * r * 0.18;
+  if (st.seams) {
+    // Old laced leather: panel seams and a lace.
+    ctx.lineWidth = Math.max(0.8, r * 0.09);
+    for (let i = 0; i < 3; i++) {
+      const a = spinA + (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.ellipse(p.x + wob, p.y, r * 0.95, r * 0.42, a, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
   pentagon(ctx, p.x + wob, p.y, r * 0.3, spinA);
   ctx.fill();
   for (let i = 0; i < 5; i++) {
@@ -581,8 +715,35 @@ function drawVignette(ctx, cam) {
  * view: { cam, round, keeper, ball, t (shot time or null), net, trail,
  *         wallHit, aim, particles, postFlash, crowd, time, keeperEnv }
  */
+const flakes = [];
+
+function drawWeather(ctx, cam) {
+  if (T.tint) {
+    ctx.fillStyle = T.tint;
+    ctx.fillRect(0, 0, cam.W, cam.H);
+  }
+  if (!T.snow) return;
+  while (flakes.length < 140) {
+    flakes.push({ x: Math.random() * cam.W, y: Math.random() * cam.H, z: 0.3 + Math.random() * 0.7, ph: Math.random() * 6 });
+  }
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+  for (const f of flakes) {
+    f.y += f.z * 1.2;
+    f.ph += 0.03;
+    f.x += Math.sin(f.ph) * 0.4 * f.z;
+    if (f.y > cam.H) {
+      f.y = -4;
+      f.x = Math.random() * cam.W;
+    }
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, 0.8 + f.z * 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 export function drawScene(ctx, view) {
   const { cam, round, keeper, ball } = view;
+  T = THEMES[view.theme] || THEMES.night;
   const t = view.t;
   drawSky(ctx, cam);
   drawPitch(ctx, cam);
@@ -606,7 +767,7 @@ export function drawScene(ctx, view) {
     items.push({ d: depth(p.x, p.z), draw: () => drawDefender(ctx, cam, p, i, jy, looks[i], view) });
   });
   items.push({ d: depth(0, 0) - 0.01, draw: () => drawGoalFrame(ctx, cam, view.postFlash) });
-  items.push({ d: depth(ball.x, ball.z) - 0.02, draw: () => drawBall(ctx, cam, ball, view.trail) });
+  items.push({ d: depth(ball.x, ball.z) - 0.02, draw: () => drawBall(ctx, cam, ball, view.trail, view.ballStyle, view.trailStyle) });
   items.sort((a, b) => b.d - a.d);
   for (const it of items) it.draw();
 
@@ -617,5 +778,15 @@ export function drawScene(ctx, view) {
   }
   drawAim(ctx, cam, view.aim, ballScreen);
   drawVignette(ctx, cam);
+  drawWeather(ctx, cam);
   drawParticles(ctx, view.particles);
+}
+
+/** Draw a ball design into a small canvas (locker preview). */
+export function drawBallPreview(ctx, size, style, rot = 0.6) {
+  const cam = {
+    W: size, H: size, cx: size / 2, cy: size / 2, F: ((size * 0.36) / BALL_R) * 10, zoom: 1,
+    shakeX: 0, shakeY: 0, x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: 1, rx: 1, rz: 0, ux: 0, uy: 1, uz: 0,
+  };
+  drawBall(ctx, cam, { x: 0, y: 0, z: 10, rot }, null, style, null);
 }

@@ -67,6 +67,15 @@
           <h2 id="menu-title">Daily Free Kick</h2>
           <button class="close" data-close aria-label="Close">✕</button>
         </div>
+        <div class="level">
+          <div class="level-top"><b id="lvl-name">Level 1</b><small id="lvl-xp">0 / 500 XP</small></div>
+          <div class="bar"><i id="lvl-bar"></i></div>
+        </div>
+        <div class="tiles">
+          <button class="tile" id="btn-stats"><span>📊</span>Stats</button>
+          <button class="tile" id="btn-achs"><span>🏆</span>Badges <small id="ach-count">0/18</small></button>
+          <button class="tile" id="btn-locker"><span>🎨</span>Locker</button>
+        </div>
         <div class="seg" role="tablist">
           <button id="mode-daily" role="tab">Daily 5</button>
           <button id="mode-practice" role="tab">Practice</button>
@@ -133,6 +142,53 @@
           <li>Top corners, curlers, rockets and shots off the post earn <b>bonus points</b>.</li>
         </ul>
         <div class="menu-actions"><button class="btn primary" data-close>Let's go</button></div>
+      </div>
+    </div>
+
+    <!-- Stats -->
+    <div class="backdrop" id="stats" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="stats-title">
+        <div class="sheet-head">
+          <div>
+            <div class="eyebrow" id="stats-level">Level 1</div>
+            <h2 id="stats-title">Your stats</h2>
+          </div>
+          <button class="close" data-close aria-label="Close">✕</button>
+        </div>
+        <div id="stats-body"></div>
+      </div>
+    </div>
+
+    <!-- Achievements -->
+    <div class="backdrop" id="achs" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="achs-title">
+        <div class="sheet-head">
+          <div>
+            <div class="eyebrow" id="achs-count">0 of 18</div>
+            <h2 id="achs-title">Badges</h2>
+          </div>
+          <button class="close" data-close aria-label="Close">✕</button>
+        </div>
+        <div class="ach-grid" id="ach-grid"></div>
+      </div>
+    </div>
+
+    <!-- Locker -->
+    <div class="backdrop" id="locker" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="locker-title">
+        <div class="sheet-head">
+          <div>
+            <div class="eyebrow">Customise</div>
+            <h2 id="locker-title">Locker</h2>
+          </div>
+          <button class="close" data-close aria-label="Close">✕</button>
+        </div>
+        <div class="seg three" id="locker-tabs">
+          <button data-tab="ball" class="on">Balls</button>
+          <button data-tab="trail">Trails</button>
+          <button data-tab="stadium">Stadiums</button>
+        </div>
+        <div class="locker-grid" id="locker-grid"></div>
       </div>
     </div>
 

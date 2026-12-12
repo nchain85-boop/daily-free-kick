@@ -11,6 +11,8 @@ import { drawScene } from './render.js';
 import { Sound, vibrate } from './audio.js';
 import { loadSave, persist, currentStreak, completeDay } from './storage.js';
 import { clamp } from './rng.js';
+import { ensureProgress, applyKick, checkStreaks, equipped } from './progress.js';
+import { renderLevel, renderStats, renderAchievements, renderLocker } from './sheets.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
@@ -20,6 +22,8 @@ const EMOJI = { TOP: '🎯', GOAL: '⚽', WOODWORK: '🟨', SAVED: '🧤', BLOCK
 const finePointer = window.matchMedia('(pointer: fine)').matches;
 
 const save = loadSave();
+ensureProgress(save);
+let look = equipped(save);
 Sound.setEnabled(save.settings.sound);
 
 const G = {
@@ -282,9 +286,13 @@ function onOutcome(o) {
     rec.results = [...G.results];
     rec.score = G.score;
     rec.pending = false;
-    finishDayIfDone(rec);
+    const dayDone = finishDayIfDone(rec);
+    reward(applyKick(save, {
+      mode: 'daily', outcome: o, kickIndex: G.results.length - 1, dayResults: G.results, dayDone,
+    }), dayDone ? checkStreaks(save) : []);
     persist(save);
   } else {
+    reward(applyKick(save, { mode: 'practice', outcome: o }), []);
     G.practiceKicks++;
     if (goal) G.practiceGoals++;
     G.score += o.pts;
@@ -307,7 +315,9 @@ function finishDayIfDone(rec) {
   if (rec.results.length >= DAILY_KICKS && !rec.completed) {
     rec.completed = true;
     completeDay(save, G.dayKey);
+    return true;
   }
+  return false;
 }
 
 function advance() {
@@ -354,6 +364,48 @@ $('btn-retry').addEventListener('click', () => {
   setupKick(G.round);
 });
 
+// ---------------------------------------------------------------- rewards
+
+const notes = [];
+let noteBusy = false;
+
+function notify(msg) {
+  notes.push(msg);
+  if (!noteBusy) nextNote();
+}
+
+function nextNote() {
+  const msg = notes.shift();
+  if (!msg) {
+    noteBusy = false;
+    return;
+  }
+  noteBusy = true;
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => {
+    t.classList.remove('show');
+    setTimeout(nextNote, 250);
+  }, 2200);
+}
+
+const KIND = { ball: 'ball', trail: 'trail', stadium: 'stadium' };
+
+function reward(res, extraAch) {
+  const achs = [...res.achievements, ...extraAch];
+  // Let the goal callout breathe before the toasts start.
+  setTimeout(() => {
+    if (res.levelUp) {
+      notify(`⬆️ Level ${res.levelUp}!`);
+      Sound.levelUp();
+    }
+    for (const a of achs) notify(`${a.icon} Badge earned: ${a.name}`);
+    for (const it of res.items) notify(`🔓 New ${KIND[it.kind]} unlocked: ${it.name}`);
+  }, 1200);
+  look = equipped(save);
+}
+
 // ---------------------------------------------------------------- replay
 
 function record() {
@@ -372,11 +424,11 @@ function record() {
 
 function startReplay() {
   if (!G.rec.length) return;
-  const c = G.shot.crossed || { x: G.ball.x, y: G.ball.y };
-  const side = c.x >= 0 ? 1 : -1;
-  // Low camera off to the side of the goal, looking back up the pitch.
-  const F = Math.min(W * 1.15, H * 0.8);
-  const cam = makeLookCamera(W, H, side * 9, 1.3, -3.5, G.rec[0].ball.x * 0.5, G.rec[0].ball.z * 0.5, F);
+  const b0 = G.rec[0].ball;
+  // A raised camera high behind the kicker, like a TV replay: it shows the
+  // curl, the wall and the stand behind the goal.
+  const F = Math.min(W * 1.5, H * 0.95);
+  const cam = makeLookCamera(W, H, b0.x * 0.6, 9, b0.z + 15, b0.x * 0.5, 1, b0.z * 0.5, F);
   const last = G.rec[G.rec.length - 1].t;
   const end = G.shot.crossed ? Math.min(last, G.shot.crossed.t + 0.9) : last;
   G.replay = { cam, t: G.rec[0].t, end, i: 0 };
@@ -402,15 +454,19 @@ function replayFrame(rdt) {
   R.t += rdt * 0.55;
   while (R.i < G.rec.length - 1 && G.rec[R.i + 1].t <= R.t) R.i++;
   const f = G.rec[R.i];
-  // Follow the ball, biased toward the goal, and zoom in as it arrives.
-  const lx = f.ball.x * 0.6;
-  const lz = f.ball.z * 0.6;
-  const dist = Math.hypot(f.ball.x - R.cam.x, f.ball.z - R.cam.z);
-  const zoomT = clamp(16 / dist, 1, 2.2);
+  // Follow the ball, leading toward the goal, and zoom in as it travels.
+  const lx = f.ball.x * 0.8;
+  const ly = Math.min(f.ball.y, 2) * 0.6;
+  const lz = f.ball.z * 0.75;
+  if (R.lx === undefined) Object.assign(R, { lx, ly, lz });
+  const k = Math.min(1, rdt * 4);
+  R.lx += (lx - R.lx) * k;
+  R.ly += (ly - R.ly) * k;
+  R.lz += (lz - R.lz) * k;
+  aimCamera(R.cam, R.lx, R.ly, R.lz);
+  const dist = Math.hypot(f.ball.x - R.cam.x, f.ball.y - R.cam.y, f.ball.z - R.cam.z);
+  const zoomT = clamp(dist / 13, 1, 3);
   R.cam.zoom += (zoomT - R.cam.zoom) * Math.min(1, rdt * 3);
-  R.lx = R.lx === undefined ? lx : R.lx + (lx - R.lx) * Math.min(1, rdt * 4);
-  R.lz = R.lz === undefined ? lz : R.lz + (lz - R.lz) * Math.min(1, rdt * 4);
-  aimCamera(R.cam, R.lx, R.lz);
   const trail = [];
   for (let j = Math.max(0, R.i - 50); j <= R.i; j += 2) trail.push(G.rec[j].ball);
   return { f, trail, done: R.t >= R.end };
@@ -581,6 +637,9 @@ function frame(now) {
       postFlash: 0,
       crowd,
       time: G.time,
+      theme: look.stadium.id,
+      ballStyle: look.ball,
+      trailStyle: look.trail,
       keeperEnv: { time: G.time, shotT: f.t, mood: f.mood, pointSide: 0 },
     });
     if (done) endReplay();
@@ -599,6 +658,9 @@ function frame(now) {
       postFlash: G.postFlash,
       crowd,
       time: G.time,
+      theme: look.stadium.id,
+      ballStyle: look.ball,
+      trailStyle: look.trail,
       keeperEnv: { time: G.time, shotT: shot ? shot.t : 0, mood: G.mood, pointSide },
     });
   }
@@ -694,12 +756,14 @@ function toast(msg) {
 
 // ---------------------------------------------------------------- sheets
 
+const SHEETS = ['menu', 'card', 'howto', 'stats', 'achs', 'locker'];
+
 function openSheet(id) {
-  for (const s of ['menu', 'card', 'howto']) $(s).hidden = s !== id;
+  for (const s of SHEETS) $(s).hidden = s !== id;
 }
 
 function closeSheets() {
-  for (const s of ['menu', 'card', 'howto']) $(s).hidden = true;
+  for (const s of SHEETS) $(s).hidden = true;
   if (!save.seenTutorial) {
     save.seenTutorial = true;
     persist(save);
@@ -718,8 +782,25 @@ function openMenu() {
   $('opt-sound').checked = save.settings.sound;
   $('opt-haptics').checked = save.settings.haptics;
   $('opt-guide').checked = save.settings.guide;
+  renderLevel(save);
   openSheet('menu');
 }
+
+$('btn-stats').addEventListener('click', () => {
+  renderStats(save);
+  openSheet('stats');
+});
+$('btn-achs').addEventListener('click', () => {
+  renderAchievements(save);
+  openSheet('achs');
+});
+$('btn-locker').addEventListener('click', () => {
+  renderLocker(save, () => {
+    look = equipped(save);
+    persist(save);
+  });
+  openSheet('locker');
+});
 
 function canSwitch() {
   if (G.mode === 'daily' && G.phase === 'flight') {

@@ -150,6 +150,12 @@ export const Sound = {
     const chord = big ? [523.25, 659.25, 783.99, 1046.5] : [523.25, 659.25, 783.99];
     chord.forEach((f, i) => tone(c, { type: 'triangle', f0: f, t0: i * 0.07, dur: 0.45, gain: 0.1 }));
   },
+  levelUp() {
+    const c = ensure();
+    if (!c) return;
+    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
+      tone(c, { type: 'triangle', f0: f, t0: i * 0.08, dur: 0.3, gain: 0.08 }));
+  },
   ooh() {
     const c = ensure();
     if (!c) return;

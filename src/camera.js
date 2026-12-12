@@ -17,8 +17,9 @@ export function makeCamera(round, W, H) {
   const F = Math.min(Fw, Fh);
   const cam = {
     W, H, F,
-    fx, fz, // forward (horizontal)
-    rx: -fz, rz: fx, // right
+    fx, fy: 0, fz, // forward
+    rx: -fz, rz: fx, // right (always horizontal)
+    ux: 0, uy: 1, uz: 0, // up
     baseX: bx - fx * BACK,
     baseZ: bz - fz * BACK,
     x: 0, y: HEIGHT, z: 0,
@@ -35,28 +36,44 @@ export function makeCamera(round, W, H) {
 }
 
 /**
- * A free camera at (x, y, z) facing the horizontal point (lx, lz). Used for
+ * A free camera at (x, y, z) looking at (lx, ly, lz), with pitch. Used for
  * replays. Call aimCamera() to re-point it.
  */
-export function makeLookCamera(W, H, x, y, z, lx, lz, F) {
+export function makeLookCamera(W, H, x, y, z, lx, ly, lz, F) {
   const cam = {
-    W, H, F, x, y, z, cx: W / 2, cy: H * 0.56, dolly: 0, side: 0,
+    W, H, F, x, y, z, cx: W / 2, cy: H / 2, dolly: 0, side: 0,
     shakeX: 0, shakeY: 0, zoom: 1, free: true,
   };
-  aimCamera(cam, lx, lz);
+  aimCamera(cam, lx, ly, lz);
   return cam;
 }
 
-export function aimCamera(cam, lx, lz) {
+export function aimCamera(cam, lx, ly, lz) {
   let fx = lx - cam.x;
+  let fy = ly - cam.y;
   let fz = lz - cam.z;
-  const l = Math.hypot(fx, fz) || 1;
+  const l = Math.hypot(fx, fy, fz) || 1;
   fx /= l;
+  fy /= l;
   fz /= l;
-  cam.fx = fx;
-  cam.fz = fz;
-  cam.rx = -fz;
-  cam.rz = fx;
+  const rl = Math.hypot(fx, fz) || 1;
+  const rx = -fz / rl;
+  const rz = fx / rl;
+  Object.assign(cam, {
+    fx, fy, fz, rx, rz,
+    // up = right x forward
+    ux: -rz * fy, uy: rz * fx - rx * fz, uz: rx * fy,
+  });
+}
+
+/** Screen y of the horizon. */
+export function horizonY(cam) {
+  const l = Math.hypot(cam.fx, cam.fz) || 1;
+  const hx = cam.fx / l;
+  const hz = cam.fz / l;
+  const up = hx * cam.ux + hz * cam.uz;
+  const fw = hx * cam.fx + hz * cam.fz;
+  return cam.cy + cam.shakeY - (cam.F * cam.zoom * up) / Math.max(1e-3, fw);
 }
 
 export function placeCamera(cam) {
@@ -69,7 +86,11 @@ export function toCam(cam, x, y, z) {
   const dx = x - cam.x;
   const dy = y - cam.y;
   const dz = z - cam.z;
-  return [dx * cam.rx + dz * cam.rz, dy, dx * cam.fx + dz * cam.fz];
+  return [
+    dx * cam.rx + dz * cam.rz,
+    dx * cam.ux + dy * cam.uy + dz * cam.uz,
+    dx * cam.fx + dy * cam.fy + dz * cam.fz,
+  ];
 }
 
 export function camToScreen(cam, c) {

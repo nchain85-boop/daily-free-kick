@@ -27,6 +27,8 @@ GitHub Pages.
 - `src/aim.js` — swipe → aim point, power and curl → launch velocity
 - `src/keeper.js` — goalkeeper tracking, dive and save logic (+ cosmetic animation)
 - `src/figure.js` — jointed figure poses and drawing (keeper, wall)
+- `src/progress.js` — XP, levels, achievements, cosmetic unlocks (balls, trails, stadiums)
+- `src/sheets.js` — renders the Stats, Badges and Locker sheets
 - `src/shot.js` — one kick: wall, keeper, woodwork, net, outcome and scoring
 - `src/camera.js`, `src/render.js` — perspective camera and canvas drawing
 - `src/audio.js` — procedural sound and vibration

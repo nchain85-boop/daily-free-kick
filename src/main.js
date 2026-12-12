@@ -1,12 +1,12 @@
 import './style.css';
-import { AIM_GAIN, SIM_DT, GOAL_H } from './constants.js';
+import { AIM_GAIN, SIM_DT, GOAL_H, KEEPER_Z } from './constants.js';
 import { utcDayKey, dayNumber, msUntilNextDay, formatCountdown } from './daily.js';
 import { dailyRounds, practiceRound } from './rounds.js';
 import { makeBall } from './physics.js';
 import { analyzeSwipe, computeLaunch } from './aim.js';
-import { createKeeper, idleKeeper } from './keeper.js';
+import { createKeeper, idleKeeper, animateKeeper } from './keeper.js';
 import { createShot, stepShot, isDramatic } from './shot.js';
-import { makeCamera, placeCamera, project, unprojectToGoalPlane } from './camera.js';
+import { makeCamera, makeLookCamera, aimCamera, placeCamera, project, unprojectToGoalPlane } from './camera.js';
 import { drawScene } from './render.js';
 import { Sound, vibrate } from './audio.js';
 import { loadSave, persist, currentStreak, completeDay } from './storage.js';
@@ -45,6 +45,10 @@ const G = {
   resultTimer: 0,
   practiceKicks: 0,
   practiceGoals: 0,
+  excite: 0, // crowd excitement 0..1
+  mood: null, // keeper reaction
+  rec: [], // frames recorded for the replay
+  replay: null,
 };
 
 let W = 0;
@@ -127,6 +131,10 @@ function setupKick(round) {
   G.timeScale = 1;
   G.postFlash = 0;
   G.maxTravel = 0;
+  G.mood = null;
+  G.rec = [];
+  G.replay = null;
+  document.body.classList.remove('replaying');
   $('actions').hidden = true;
   $('banner').classList.remove('hide');
   const firstKick = G.mode === 'daily' ? G.results.length === 0 : G.practiceKicks === 0;
@@ -154,6 +162,10 @@ function aimTarget(a) {
 
 canvas.addEventListener('pointerdown', (e) => {
   Sound.unlock();
+  if (G.phase === 'replay') {
+    endReplay();
+    return;
+  }
   if (G.phase === 'result') {
     if (G.mode === 'daily') advance();
     return;
@@ -205,7 +217,12 @@ canvas.addEventListener('pointercancel', (e) => endSwipe(e, true));
 function shoot(s) {
   const target = aimTarget(s);
   if (!target) return;
-  const launch = computeLaunch(G.round.ball.x, G.round.ball.z, target, s.power, s.curl);
+  launchShot(target, s.power, s.curl);
+}
+
+function launchShot(target, power, curl) {
+  const s = { power, curl };
+  const launch = computeLaunch(G.round.ball.x, G.round.ball.z, target, power, curl);
   const shot = createShot(G.round, launch);
   shot.keeper.x0 = G.keeper.hipX;
   shot.keeper.hipX = G.keeper.hipX;
@@ -215,6 +232,7 @@ function shoot(s) {
   G.phase = 'flight';
   G.acc = 0;
   hideAimUi();
+  kickFx(s.power);
   Sound.kick(s.power);
   vibrate(12, save.settings.haptics);
   if (G.mode === 'daily') {
@@ -241,7 +259,10 @@ function onOutcome(o) {
   for (const b of o.bonuses) if (`${b}!` !== o.label) subs.push({ text: b });
   showCallout(o.label, color, subs);
 
+  G.mood = goal ? 'sad' : o.kind === 'SAVED' ? 'happy' : null;
+  G.excite = goal ? 1 : o.near || o.kind === 'WOODWORK' || o.kind === 'SAVED' ? 0.45 : 0.1;
   if (goal) {
+    G.cam.zoom = 1.05;
     Sound.goal(o.top);
     vibrate([20, 40, 60], save.settings.haptics);
     burstConfetti();
@@ -270,7 +291,7 @@ function onOutcome(o) {
     save.practice.kicks++;
     if (goal) save.practice.goals++;
     persist(save);
-    $('actions').hidden = false;
+    if (!goal) $('actions').hidden = false;
   }
   if (o.pts) {
     const chip = document.querySelector('.chip.score');
@@ -292,6 +313,14 @@ function finishDayIfDone(rec) {
 function advance() {
   if (G.phase !== 'result') return;
   hideCallout();
+  if (G.shot && G.shot.outcome && G.shot.outcome.kind === 'GOAL' && !G.replay) {
+    startReplay();
+    return;
+  }
+  nextKick();
+}
+
+function nextKick() {
   if (G.mode === 'daily') {
     if (utcDayKey() !== G.dayKey && G.results.length < DAILY_KICKS) {
       toast('New daily kicks are here!');
@@ -309,14 +338,102 @@ function advance() {
   }
 }
 
-$('btn-next').addEventListener('click', advance);
+$('btn-next').addEventListener('click', () => {
+  if (G.phase === 'replay') endReplay(true);
+  else if (G.phase === 'result') {
+    hideCallout();
+    nextKick();
+  }
+});
+$('btn-replay').addEventListener('click', () => {
+  if (G.phase === 'result' && G.rec.length) startReplay();
+});
 $('btn-retry').addEventListener('click', () => {
-  if (G.mode !== 'practice') return;
+  if (G.mode !== 'practice' || G.phase === 'flight') return;
   hideCallout();
   setupKick(G.round);
 });
 
+// ---------------------------------------------------------------- replay
+
+function record() {
+  const shot = G.shot;
+  const k = G.keeper;
+  G.rec.push({
+    t: shot.t,
+    ball: { x: G.ball.x, y: G.ball.y, z: G.ball.z, rot: G.ball.rot },
+    keeper: { ...k, anim: k.anim && { ...k.anim } },
+    net: shot.net,
+    wallHit: shot.wallHit,
+    mood: G.mood,
+  });
+  if (G.rec.length > 900) G.rec.shift();
+}
+
+function startReplay() {
+  if (!G.rec.length) return;
+  const c = G.shot.crossed || { x: G.ball.x, y: G.ball.y };
+  const side = c.x >= 0 ? 1 : -1;
+  // Low camera off to the side of the goal, looking back up the pitch.
+  const F = Math.min(W * 1.15, H * 0.8);
+  const cam = makeLookCamera(W, H, side * 9, 1.3, -3.5, G.rec[0].ball.x * 0.5, G.rec[0].ball.z * 0.5, F);
+  const last = G.rec[G.rec.length - 1].t;
+  const end = G.shot.crossed ? Math.min(last, G.shot.crossed.t + 0.9) : last;
+  G.replay = { cam, t: G.rec[0].t, end, i: 0 };
+  G.phase = 'replay';
+  hideCallout();
+  $('actions').hidden = true;
+  document.body.classList.add('replaying');
+}
+
+function endReplay(skipToNext = false) {
+  if (G.phase !== 'replay') return;
+  document.body.classList.remove('replaying');
+  G.phase = 'result';
+  if (G.mode === 'daily' || skipToNext) {
+    nextKick();
+  } else {
+    $('actions').hidden = false;
+  }
+}
+
+function replayFrame(rdt) {
+  const R = G.replay;
+  R.t += rdt * 0.55;
+  while (R.i < G.rec.length - 1 && G.rec[R.i + 1].t <= R.t) R.i++;
+  const f = G.rec[R.i];
+  // Follow the ball, biased toward the goal, and zoom in as it arrives.
+  const lx = f.ball.x * 0.6;
+  const lz = f.ball.z * 0.6;
+  const dist = Math.hypot(f.ball.x - R.cam.x, f.ball.z - R.cam.z);
+  const zoomT = clamp(16 / dist, 1, 2.2);
+  R.cam.zoom += (zoomT - R.cam.zoom) * Math.min(1, rdt * 3);
+  R.lx = R.lx === undefined ? lx : R.lx + (lx - R.lx) * Math.min(1, rdt * 4);
+  R.lz = R.lz === undefined ? lz : R.lz + (lz - R.lz) * Math.min(1, rdt * 4);
+  aimCamera(R.cam, R.lx, R.lz);
+  const trail = [];
+  for (let j = Math.max(0, R.i - 50); j <= R.i; j += 2) trail.push(G.rec[j].ball);
+  return { f, trail, done: R.t >= R.end };
+}
+
 // ---------------------------------------------------------------- fx
+
+function kickFx(power) {
+  const p = project(G.cam, G.ball.x, 0, G.ball.z);
+  if (p) {
+    for (let i = 0; i < 16; i++) {
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.2;
+      const sp = 60 + Math.random() * 160;
+      G.particles.push({
+        x: p.x + (Math.random() - 0.5) * 10, y: p.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        rot: Math.random() * 6, vr: (Math.random() - 0.5) * 10, size: 3 + Math.random() * 3,
+        color: Math.random() < 0.7 ? '#2f8f4e' : '#5c4026', life: 0.5 + Math.random() * 0.3, max: 0.8, g: 700,
+      });
+    }
+  }
+  G.cam.zoom = 1 + 0.025 + power * 0.025;
+  G.excite = Math.max(G.excite, 0.15);
+}
 
 function burstConfetti() {
   const c = G.shot && G.shot.crossed;
@@ -385,7 +502,12 @@ function frame(now) {
   last = now;
   G.time += rdt;
 
-  if (G.phase === 'aim' || G.phase === 'done') idleKeeper(G.keeper, G.time);
+  const crouch = G.keeper.anim ? G.keeper.anim.crouch : 0;
+  if (G.phase === 'aim' || G.phase === 'done') idleKeeper(G.keeper, G.time, crouch);
+
+  if (G.phase === 'aim' || G.phase === 'done') {
+    animateKeeper(G.keeper, { dt: rdt, time: G.time, aiming: !!G.aim, mood: null, settled: false });
+  }
 
   const shot = G.shot;
   if (shot && (G.phase === 'flight' || G.phase === 'result')) {
@@ -403,6 +525,11 @@ function frame(now) {
         if (shot.outcome && G.phase === 'flight') onOutcome(shot.outcome);
       }
     }
+    animateKeeper(G.keeper, {
+      dt: rdt * G.timeScale, time: G.time, aiming: false, mood: G.mood,
+      settled: !!shot.outcome || G.ball.z < KEEPER_Z - 0.3,
+    });
+    if (G.phase !== 'replay') record();
     // Camera follows the ball a little.
     const travelled = G.round.ball.z - G.ball.z;
     G.maxTravel = Math.max(G.maxTravel || 0, travelled);
@@ -413,7 +540,7 @@ function frame(now) {
     placeCamera(G.cam);
   }
 
-  if (G.phase === 'result' && G.mode === 'daily') {
+  if (G.phase === 'result' && (G.mode === 'daily' || (G.shot && G.shot.outcome.kind === 'GOAL' && !G.replay))) {
     G.resultTimer -= rdt;
     if (G.resultTimer <= 0) advance();
   }
@@ -423,6 +550,8 @@ function frame(now) {
   G.shake *= Math.exp(-rdt * 7);
   if (G.shake < 0.01) G.shake = 0;
   G.postFlash = Math.max(0, G.postFlash - rdt * 2.5);
+  G.cam.zoom += (1 - G.cam.zoom) * Math.min(1, rdt * 3);
+  G.excite += ((G.phase === 'flight' ? 0.12 : 0) - G.excite) * Math.min(1, rdt * 0.6);
 
   for (const p of G.particles) {
     p.vy += p.g * rdt;
@@ -434,16 +563,45 @@ function frame(now) {
   }
   G.particles = G.particles.filter((p) => p.life > 0);
 
-  drawScene(ctx, {
-    cam: G.cam,
-    round: G.round,
-    keeper: G.keeper,
-    ball: G.ball,
-    shot: G.shot,
-    aim: G.phase === 'aim' ? G.aim : null,
-    particles: G.particles,
-    postFlash: G.postFlash,
-  });
+  const crowd = { excite: G.excite, time: G.time };
+  const pointSide = G.round.wall.players.length ? G.round.wall.side : 0;
+  if (G.phase === 'replay') {
+    const { f, trail, done } = replayFrame(rdt);
+    drawScene(ctx, {
+      cam: G.replay.cam,
+      round: G.round,
+      keeper: f.keeper,
+      ball: f.ball,
+      t: f.t,
+      net: f.net,
+      trail,
+      wallHit: f.wallHit,
+      aim: null,
+      particles: [],
+      postFlash: 0,
+      crowd,
+      time: G.time,
+      keeperEnv: { time: G.time, shotT: f.t, mood: f.mood, pointSide: 0 },
+    });
+    if (done) endReplay();
+  } else {
+    drawScene(ctx, {
+      cam: G.cam,
+      round: G.round,
+      keeper: G.keeper,
+      ball: G.ball,
+      t: shot ? shot.t : null,
+      net: shot && shot.net,
+      trail: shot && shot.trail,
+      wallHit: shot && shot.wallHit,
+      aim: G.phase === 'aim' ? G.aim : null,
+      particles: G.particles,
+      postFlash: G.postFlash,
+      crowd,
+      time: G.time,
+      keeperEnv: { time: G.time, shotT: shot ? shot.t : 0, mood: G.mood, pointSide },
+    });
+  }
   requestAnimationFrame(frame);
 }
 
@@ -501,6 +659,7 @@ function renderHud() {
     ? 'Drag from the ball toward the goal. Flick fast for power'
     : 'Swipe from the ball toward the goal';
   $('btn-retry').hidden = G.mode !== 'practice';
+  $('btn-replay').hidden = G.mode !== 'practice';
 }
 
 let calloutTimer = 0;
@@ -692,9 +851,10 @@ $('btn-share').addEventListener('click', async () => {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeSheets();
-  if ((e.key === ' ' || e.key === 'Enter') && G.phase === 'result') {
+  if ((e.key === ' ' || e.key === 'Enter') && (G.phase === 'result' || G.phase === 'replay')) {
     e.preventDefault();
-    advance();
+    if (G.phase === 'replay') endReplay(true);
+    else advance();
   }
   if ((e.key === 'r' || e.key === 'R') && G.mode === 'practice' && G.phase === 'result') {
     hideCallout();
@@ -723,4 +883,4 @@ else if (G.phase === 'done') openCard();
 requestAnimationFrame(frame);
 
 // Exposed for automated tests only.
-window.__dfk = { G, shoot, analyzeSwipe, GOAL_H };
+window.__dfk = { G, launchShot };

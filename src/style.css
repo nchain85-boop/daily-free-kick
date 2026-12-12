@@ -751,3 +751,81 @@ button {
     animation: none;
   }
 }
+
+/* ---------- Replay ---------- */
+.letterbox {
+  position: fixed;
+  left: 0;
+  right: 0;
+  height: 9vh;
+  background: #000;
+  z-index: 20;
+  pointer-events: none;
+  transform: scaleY(0);
+  transition: transform 0.3s ease;
+}
+
+.letterbox.top {
+  top: 0;
+  transform-origin: top;
+}
+
+.letterbox.bottom {
+  bottom: 0;
+  transform-origin: bottom;
+}
+
+.replay-badge {
+  position: fixed;
+  top: calc(9vh + 12px);
+  left: 14px;
+  z-index: 21;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 900;
+  font-size: 15px;
+  letter-spacing: 0.12em;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+}
+
+.replay-badge small {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.replay-badge .rec {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ef4444;
+  animation: blink 1s steps(2) infinite;
+}
+
+@keyframes blink {
+  50% { opacity: 0.2; }
+}
+
+body.replaying .letterbox {
+  transform: scaleY(1);
+}
+
+body.replaying .replay-badge {
+  opacity: 1;
+}
+
+body.replaying .hud,
+body.replaying .banner,
+body.replaying .hint {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hud {
+  transition: opacity 0.2s ease;
+}

@@ -28,12 +28,39 @@ export function makeCamera(round, W, H) {
     side: 0,
     shakeX: 0,
     shakeY: 0,
+    zoom: 1,
   };
   placeCamera(cam);
   return cam;
 }
 
+/**
+ * A free camera at (x, y, z) facing the horizontal point (lx, lz). Used for
+ * replays. Call aimCamera() to re-point it.
+ */
+export function makeLookCamera(W, H, x, y, z, lx, lz, F) {
+  const cam = {
+    W, H, F, x, y, z, cx: W / 2, cy: H * 0.56, dolly: 0, side: 0,
+    shakeX: 0, shakeY: 0, zoom: 1, free: true,
+  };
+  aimCamera(cam, lx, lz);
+  return cam;
+}
+
+export function aimCamera(cam, lx, lz) {
+  let fx = lx - cam.x;
+  let fz = lz - cam.z;
+  const l = Math.hypot(fx, fz) || 1;
+  fx /= l;
+  fz /= l;
+  cam.fx = fx;
+  cam.fz = fz;
+  cam.rx = -fz;
+  cam.rz = fx;
+}
+
 export function placeCamera(cam) {
+  if (cam.free) return;
   cam.x = cam.baseX + cam.fx * cam.dolly + cam.rx * cam.side;
   cam.z = cam.baseZ + cam.fz * cam.dolly + cam.rz * cam.side;
 }
@@ -47,9 +74,9 @@ export function toCam(cam, x, y, z) {
 
 export function camToScreen(cam, c) {
   return {
-    x: cam.cx + cam.shakeX + (cam.F * c[0]) / c[2],
-    y: cam.cy + cam.shakeY - (cam.F * c[1]) / c[2],
-    s: cam.F / c[2],
+    x: cam.cx + cam.shakeX + (cam.F * cam.zoom * c[0]) / c[2],
+    y: cam.cy + cam.shakeY - (cam.F * cam.zoom * c[1]) / c[2],
+    s: (cam.F * cam.zoom) / c[2],
   };
 }
 

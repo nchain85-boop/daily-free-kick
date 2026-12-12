@@ -1,6 +1,7 @@
 import { KEEPER_Z, GOAL_HALF_W } from './constants.js';
 import { flyToPlane, collideCapsule } from './physics.js';
 import { mulberry32, gauss, clamp, lerp } from './rng.js';
+import { POSES, blend, mirror, nudge } from './figure.js';
 
 const ARM = 1.25; // hip -> fingertips
 const LEG = 0.95; // hip -> feet
@@ -33,10 +34,10 @@ export function createKeeper(round) {
   return k;
 }
 
-/** Before the kick the keeper bounces on his toes. */
-export function idleKeeper(k, time) {
-  k.hipX = k.x0 + Math.sin(time * 1.7) * 0.12;
-  k.hipY = 1.0 + Math.abs(Math.sin(time * 3.4)) * 0.03;
+/** Before the kick the keeper bounces on his toes, and crouches when you line up. */
+export function idleKeeper(k, time, crouch = 0) {
+  k.hipX = k.x0 + Math.sin(time * 1.7) * 0.12 * (1 - crouch * 0.7);
+  k.hipY = 1.0 - 0.1 * crouch + Math.abs(Math.sin(time * 3.4)) * 0.035 * (1 - crouch);
   k.theta = 0;
 }
 
@@ -115,6 +116,7 @@ export function updateKeeper(k, shotT, ball, dt) {
     const want = clamp(p.x, k.x0 - 1.2, k.x0 + 1.2);
     const step = clamp(want - k.hipX, -k.shuffle * dt, k.shuffle * dt);
     k.hipX += step;
+    k.stepV = step / dt;
     const reach = Math.hypot(p.x - k.hipX, Math.max(0, p.y - 1.6));
     const need = diveDuration(k, Math.max(0, reach - 1.0)) + 0.04;
     if (p.t <= need || reach < 0.35) commitDive(k, p, shotT);
@@ -154,4 +156,89 @@ export function collideKeeper(k, ball) {
     }
   }
   return null;
+}
+
+// ---------------------------------------------------------------- animation
+// Everything below is cosmetic and runs only in the game, never in the
+// balance check. It may move the keeper only once the ball is past him.
+
+const easeIn = (u) => u * u;
+
+/**
+ * env: { dt, time, aiming, settled (ball past him / outcome known),
+ *        mood: 'happy' | 'sad' | null }
+ */
+export function animateKeeper(k, env) {
+  const A = (k.anim ||= { crouch: 0, leg: 0, state: 'live', t: 0, from: null });
+  const { dt } = env;
+  A.crouch += ((env.aiming ? 1 : 0) - A.crouch) * Math.min(1, dt * 7);
+  if (k.phase === 'track') A.leg += Math.abs(k.stepV || 0) * dt * 7 + dt * 4;
+  A.t += dt;
+  const go = (state) => {
+    A.state = state;
+    A.t = 0;
+    A.from = { hipX: k.hipX, hipY: k.hipY, theta: k.theta };
+  };
+  if (!env.settled || !(k.phase === 'done' || k.phase === 'watch' || k.phase === 'track')) return;
+
+  if (A.state === 'live') {
+    if (k.phase === 'done' && Math.abs(k.theta) > 0.5) go('fall');
+    else go('stand');
+  }
+  if (A.state === 'fall') {
+    const u = clamp(A.t / 0.32, 0, 1);
+    k.hipY = lerp(A.from.hipY, 0.24, easeIn(u));
+    k.theta = lerp(A.from.theta, Math.sign(A.from.theta) * 1.5, u);
+    if (u >= 1) go('down');
+  } else if (A.state === 'down') {
+    const wait = env.mood === 'sad' ? 99 : env.mood === 'happy' ? 0.5 : 0.9;
+    if (A.t > wait) go('getup');
+  } else if (A.state === 'getup') {
+    const u = clamp(A.t / 0.5, 0, 1);
+    const e = 1 - (1 - u) ** 2;
+    k.hipY = lerp(A.from.hipY, 1.0, e);
+    k.theta = lerp(A.from.theta, 0, e);
+    if (u >= 1) go('stand');
+  } else if (A.state === 'stand') {
+    const target = env.mood === 'sad' ? 0.56 : 1.0;
+    k.hipY += (target + (env.mood === 'happy' ? Math.abs(Math.sin(env.time * 9)) * 0.12 : 0) - k.hipY) * Math.min(1, dt * 8);
+    k.theta += (0 - k.theta) * Math.min(1, dt * 8);
+  }
+}
+
+/** The pose to draw this frame. */
+export function keeperFigure(k, env) {
+  const A = k.anim || { crouch: 0, leg: 0, state: 'live', t: 0 };
+  const at = { x: k.hipX, y: k.hipY, z: KEEPER_Z };
+  let pose;
+  if (A.state === 'down' || A.state === 'fall') {
+    pose = blend(POSES.dive, POSES.ready, A.state === 'down' ? 0.35 : 0);
+    if (k.theta < 0) pose = mirror(pose);
+  } else if (A.state === 'getup') {
+    pose = blend(POSES.set, POSES.ready, clamp(A.t / 0.5, 0, 1));
+  } else if (A.state === 'stand') {
+    pose = env.mood === 'happy' ? POSES.cheer : env.mood === 'sad' ? POSES.slump : POSES.ready;
+  } else if (k.phase === 'dive' || k.phase === 'done') {
+    const u = clamp((env.shotT - k.diveStart) / k.diveDur, 0, 1);
+    let target = Math.abs(k.to ? k.to.theta : k.theta) < 0.35 ? POSES.block : POSES.dive;
+    if (k.theta < 0 && target === POSES.dive) target = mirror(target);
+    pose = blend(POSES.set, target, Math.min(1, u * 1.7));
+  } else if (k.phase === 'track' || k.phase === 'watch') {
+    const s = Math.sin(A.leg);
+    pose = nudge(POSES.set, {
+      ftL: [s * 0.12, Math.max(0, s) * 0.08],
+      ftR: [s * 0.12, Math.max(0, -s) * 0.08],
+      knL: [s * 0.06, 0],
+      knR: [s * 0.06, 0],
+    });
+  } else {
+    pose = blend(POSES.ready, POSES.set, A.crouch);
+    // Every so often he organises his wall.
+    const g = env.pointSide ? Math.max(0, Math.sin((env.time % 7) / 1.3 * Math.PI)) * (env.time % 7 < 1.3 ? 1 : 0) : 0;
+    if (g > 0 && A.crouch < 0.2) {
+      const pt = env.pointSide > 0 ? POSES.point : mirror(POSES.point);
+      pose = blend(pose, pt, g * (1 - A.crouch));
+    }
+  }
+  return { pose, at, theta: k.theta };
 }

@@ -98,14 +98,17 @@ export function stepShot(S, dt) {
   // Defensive wall
   if (R.wall.players.length) {
     const jy = wallJumpY(R, S.t);
-    for (const p of R.wall.players) {
+    R.wall.players.forEach((p, i) => {
       const hit = collideCapsule(b, p.x, jy + 0.25, p.z, p.x, jy + 1.62, p.z, PLAYER_R, 0.35, 0.7);
       if (hit && hit.speed > 0.5) {
-        if (!S.touches.wall) emit(S, 'wall', { v: hit.speed });
+        if (!S.touches.wall) {
+          emit(S, 'wall', { v: hit.speed });
+          S.wallHit = { i, t: S.t };
+        }
         S.touches.wall = true;
         S.touchT = S.t;
       }
-    }
+    });
     const side = wallSide(S);
     if (S.wallSign !== null && S.wallSign < 0 && side >= 0 && !S.touches.wall) {
       if (R.wall.jump && jy > 0.15 && b.y < jy + 0.2 && wallLateral(S)) S.underWall = true;
@@ -150,7 +153,7 @@ export function stepShot(S, dt) {
     const cx = px + (b.x - px) * u;
     const cy = py + (b.y - py) * u;
     const goal = Math.abs(cx) < GOAL_HALF_W && cy < GOAL_H;
-    S.crossed = { x: cx, y: cy, goal };
+    S.crossed = { x: cx, y: cy, goal, t: S.t };
     emit(S, goal ? 'goal' : 'miss', { x: cx, y: cy });
   }
 

@@ -2,8 +2,9 @@ import { toCam, camToScreen, project } from './camera.js';
 import {
   BALL_R, GOAL_HALF_W, GOAL_H, POST_R, NET_DEPTH, KEEPER_Z, PLAYER_R,
 } from './constants.js';
-import { keeperPose } from './keeper.js';
+import { keeperFigure } from './keeper.js';
 import { wallJumpY } from './shot.js';
+import { POSES, blend, drawFigure } from './figure.js';
 import { mulberry32 } from './rng.js';
 
 const NEAR = 0.25;
@@ -141,22 +142,32 @@ function makeBoard() {
 }
 
 /** Draw a texture across a vertical world rectangle in strips (cheap perspective). */
-function texturedWall(ctx, cam, tex, x0, x1, y0, y1, z, strips) {
+function texturedWall(ctx, cam, tex, x0, x1, y0, y1, z, strips, u0 = 0, u1 = 1, v0 = 0, v1 = 1) {
+  texturedPlane(ctx, cam, tex, x0, z, x1, z, y0, y1, strips, u0, u1, v0, v1);
+}
+
+/** Texture on a vertical plane from (ax, az) to (bx, bz), drawn in strips. */
+function texturedPlane(ctx, cam, tex, ax, az, bx, bz, y0, y1, strips, u0 = 0, u1 = 1, v0 = 0, v1 = 1) {
   for (let i = 0; i < strips; i++) {
-    const a = x0 + ((x1 - x0) * i) / strips;
-    const b = x0 + ((x1 - x0) * (i + 1)) / strips;
-    const tl = project(cam, a, y1, z);
-    const br = project(cam, b, y0, z);
-    const bl = project(cam, a, y0, z);
-    const tr = project(cam, b, y1, z);
+    const t0 = i / strips;
+    const t1 = (i + 1) / strips;
+    const pa = [ax + (bx - ax) * t0, az + (bz - az) * t0];
+    const pb = [ax + (bx - ax) * t1, az + (bz - az) * t1];
+    const tl = project(cam, pa[0], y1, pa[1]);
+    const br = project(cam, pb[0], y0, pb[1]);
+    const bl = project(cam, pa[0], y0, pa[1]);
+    const tr = project(cam, pb[0], y1, pb[1]);
     if (!tl || !br || !bl || !tr) continue;
-    const sx = (tex.width * i) / strips;
-    const sw = tex.width / strips;
+    if (tr.x < tl.x) continue; // seen from behind
+    const sx = tex.width * (u0 + ((u1 - u0) * i) / strips);
+    const sw = (tex.width * (u1 - u0)) / strips;
+    const sy = tex.height * v0;
+    const sh = tex.height * (v1 - v0);
     const left = Math.min(tl.x, bl.x);
     const right = Math.max(tr.x, br.x);
     const top = Math.min(tl.y, tr.y);
     const bottom = Math.max(bl.y, br.y);
-    ctx.drawImage(tex, sx, 0, sw, tex.height, left, top, right - left + 0.6, bottom - top);
+    ctx.drawImage(tex, sx, sy, sw, sh, left, top, right - left + 0.6, bottom - top);
   }
 }
 
@@ -178,8 +189,12 @@ function drawSky(ctx, cam) {
     glow.addColorStop(1, 'rgba(200, 230, 255, 0)');
     ctx.fillStyle = glow;
     ctx.fillRect(lx - r, ly - r, r * 2, r * 2);
+    // Light rig
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(lx - 1.5, ly, 3, H);
     ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(lx - 14, ly - 5, 28, 10);
+    for (let i = 0; i < 4; i++) ctx.fillRect(lx - 22 + i * 12, ly - 6, 9, 6);
+    for (let i = 0; i < 4; i++) ctx.fillRect(lx - 22 + i * 12, ly + 2, 9, 6);
   }
   const ground = ctx.createLinearGradient(0, horizon, 0, H);
   ground.addColorStop(0, '#0f3d22');
@@ -190,11 +205,17 @@ function drawSky(ctx, cam) {
 
 function drawPitch(ctx, cam) {
   // Mowing stripes parallel to the goal line.
-  for (let k = -3; k < 14; k++) {
+  for (let k = -1; k < 14; k++) {
     if (k % 2) continue;
     const z0 = k * 5.5;
     const z1 = z0 + 5.5;
-    fillPoly(ctx, cam, [[-60, 0, z0], [60, 0, z0], [60, 0, z1], [-60, 0, z1]], 'rgba(255,255,255,0.045)');
+    fillPoly(ctx, cam, [[-60, 0, z0], [60, 0, z0], [60, 0, z1], [-60, 0, z1]], 'rgba(255,255,255,0.05)');
+  }
+  // Cross-cut stripes for a checkerboard mow.
+  for (let i = -8; i < 8; i++) {
+    if (i % 2) continue;
+    const x0 = i * 6;
+    fillPoly(ctx, cam, [[x0, 0, -5.5], [x0 + 6, 0, -5.5], [x0 + 6, 0, 70], [x0, 0, 70]], 'rgba(0,0,0,0.045)');
   }
   const L = '#c9dccf';
   const w = 0.1;
@@ -223,13 +244,53 @@ function drawPitch(ctx, cam) {
   for (let i = 0; i < arc.length - 1; i++) worldLine(ctx, cam, arc[i], arc[i + 1], w, L, 1);
 }
 
-function drawStands(ctx, cam) {
+const flashes = [];
+
+function drawStands(ctx, cam, crowd) {
   crowdTex ||= makeCrowd();
   boardTex ||= makeBoard();
   const z = -34;
-  fillPoly(ctx, cam, [[-90, 0, z], [90, 0, z], [90, 14, z], [-90, 14, z]], '#08131b');
-  texturedWall(ctx, cam, crowdTex, -90, 90, 1.2, 13, z, 48);
-  fillPoly(ctx, cam, [[-90, 13, z], [90, 13, z], [90, 15.5, z], [-90, 15.5, z]], '#04090d');
+  const ex = crowd ? crowd.excite : 0;
+  const time = crowd ? crowd.time : 0;
+  fillPoly(ctx, cam, [[-90, 0, z], [90, 0, z], [90, 16, z], [-90, 16, z]], '#08131b');
+  // Lower and upper tiers bounce when the crowd is excited.
+  const strips = 48;
+  for (let tier = 0; tier < 2; tier++) {
+    const y0 = tier ? 8.2 : 1.2;
+    const y1 = tier ? 15 : 7.2;
+    for (let i = 0; i < strips; i++) {
+      const a = -90 + (180 * i) / strips;
+      const b = -90 + (180 * (i + 1)) / strips;
+      const hop = ex * 0.35 * Math.abs(Math.sin(time * 9 + i * 0.9 + tier));
+      texturedWall(ctx, cam, crowdTex, a, b, y0 + hop, y1 + hop, z, 1, i / strips, (i + 1) / strips, tier ? 0 : 0.5, tier ? 0.5 : 1);
+    }
+  }
+  // Ring of advertising between the tiers
+  texturedWall(ctx, cam, boardTex, -90, 90, 7.3, 8.1, z, 36);
+  fillPoly(ctx, cam, [[-90, 15, z], [90, 15, z], [90, 18, z], [-90, 18, z]], '#04090d');
+  // Camera flashes
+  const rate = 3 + ex * 60;
+  if (Math.random() < rate / 60) {
+    flashes.push({ x: -60 + Math.random() * 120, y: 1.5 + Math.random() * 13, life: 0.12 + Math.random() * 0.1 });
+  }
+  for (const f of flashes) {
+    const p = project(cam, f.x, f.y, z + 0.1);
+    f.life -= 1 / 60;
+    if (!p || f.life <= 0) continue;
+    ctx.fillStyle = `rgba(255,255,255,${Math.min(1, f.life * 8)})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 1.6 + f.life * 10, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = flashes.length - 1; i >= 0; i--) if (flashes[i].life <= 0) flashes.splice(i, 1);
+  // Side stands along both touchlines.
+  for (const sx of [-42, 42]) {
+    const a = sx < 0 ? [sx, 70] : [sx, -30];
+    const b = sx < 0 ? [sx, -30] : [sx, 70];
+    fillPoly(ctx, cam, [[sx, 0, -30], [sx, 0, 70], [sx, 14, 70], [sx, 14, -30]], '#08131b');
+    texturedPlane(ctx, cam, crowdTex, a[0], a[1], b[0], b[1], 1.2, 13, 30);
+    fillPoly(ctx, cam, [[sx * 0.98, 0, -30], [sx * 0.98, 0, 70], [sx * 0.98, 1.0, 70], [sx * 0.98, 1.0, -30]], '#04241c');
+  }
   // Dark track between the pitch and the stand.
   fillPoly(ctx, cam, [[-90, 0, -8], [90, 0, -8], [90, 0, z], [-90, 0, z]], '#0c2a1a');
   texturedWall(ctx, cam, boardTex, -30, 30, 0, 0.9, -4.5, 30);
@@ -318,79 +379,50 @@ function shadow(ctx, cam, x, z, rx, alpha) {
   ctx.fill();
 }
 
-function limb(ctx, cam, a, b, z, widthM, style) {
-  const p = project(cam, a.x, a.y, z);
-  const q = project(cam, b.x, b.y, z);
-  if (!p || !q) return;
-  ctx.strokeStyle = style;
-  ctx.lineWidth = Math.max(1.5, widthM * p.s);
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(p.x, p.y);
-  ctx.lineTo(q.x, q.y);
-  ctx.stroke();
+const KEEPER_LOOK = {
+  shirt: '#facc15', sleeve: '#eab308', shorts: '#111827', socks: '#facc15', boots: '#0b0f19',
+  skin: '#c08457', arm: '#eab308', hand: '#f8fafc', handR: 0.075, hair: '#1f1309', trim: '#111827', number: '1',
+};
+const SKINS = ['#f1c7a3', '#d6a77a', '#a86b45', '#7a4a2c', '#c08457'];
+const HAIR = ['#1f1309', '#3b2412', '#c08a4a', '#0b0b0b', '#5b3a1e'];
+const lookCache = new WeakMap();
+
+function wallLooks(round) {
+  let looks = lookCache.get(round);
+  if (looks) return looks;
+  const rng = mulberry32(round.keeper.seed ^ 0x9e3779b9);
+  looks = round.wall.players.map(() => {
+    const skin = SKINS[Math.floor(rng() * SKINS.length)];
+    return {
+      shirt: round.kit.shirt, sleeve: round.kit.shirt, shorts: round.kit.shorts, socks: round.kit.shirt,
+      boots: '#0b0f19', skin, arm: skin, hand: skin, handR: 0.05,
+      hair: HAIR[Math.floor(rng() * HAIR.length)],
+      trim: round.kit.shorts, number: String(2 + Math.floor(rng() * 22)),
+      phase: rng() * 6,
+    };
+  });
+  lookCache.set(round, looks);
+  return looks;
 }
 
-function drawKeeper(ctx, cam, k) {
-  const p = keeperPose(k);
-  const z = KEEPER_Z;
-  const kit = '#facc15';
-  const sx = Math.cos(k.theta) * 0.11;
-  const sy = -Math.sin(k.theta) * 0.11;
-  limb(ctx, cam, { x: p.hip.x - sx, y: p.hip.y - sy }, { x: p.feet.x - sx * 1.6, y: p.feet.y - sy * 1.6 }, z, 0.15, '#111827');
-  limb(ctx, cam, { x: p.hip.x + sx, y: p.hip.y + sy }, { x: p.feet.x + sx * 1.6, y: p.feet.y + sy * 1.6 }, z, 0.15, '#111827');
-  limb(ctx, cam, p.hip, p.shoulder, z, 0.42, kit);
-  limb(ctx, cam, p.shoulder, p.handL, z, 0.11, '#eab308');
-  limb(ctx, cam, p.shoulder, p.handR, z, 0.11, '#eab308');
-  for (const h of [p.handL, p.handR]) {
-    const s = project(cam, h.x, h.y, z);
-    if (!s) continue;
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.arc(s.x, s.y, Math.max(2, 0.08 * s.s), 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const hd = project(cam, p.head.x, p.head.y, z);
-  if (hd) {
-    ctx.fillStyle = '#c08457';
-    ctx.beginPath();
-    ctx.arc(hd.x, hd.y, Math.max(2, 0.12 * hd.s), 0, Math.PI * 2);
-    ctx.fill();
-  }
+function drawKeeper(ctx, cam, keeper, env) {
+  const f = keeperFigure(keeper, env);
+  drawFigure(ctx, cam, f.pose, f.at, f.theta, KEEPER_LOOK);
 }
 
-function drawDefender(ctx, cam, px, pz, jy, kit) {
-  const base = project(cam, px, jy, pz);
-  if (!base) return;
-  const s = base.s;
-  const w = PLAYER_R * 2 * s;
-  // legs
-  ctx.fillStyle = '#d6a77a';
-  ctx.fillRect(base.x - w * 0.32, base.y - 0.85 * s, w * 0.22, 0.85 * s);
-  ctx.fillRect(base.x + w * 0.1, base.y - 0.85 * s, w * 0.22, 0.85 * s);
-  ctx.fillStyle = '#0b0f19';
-  ctx.fillRect(base.x - w * 0.34, base.y - 0.14 * s, w * 0.26, 0.14 * s);
-  ctx.fillRect(base.x + w * 0.08, base.y - 0.14 * s, w * 0.26, 0.14 * s);
-  // shorts
-  ctx.fillStyle = kit.shorts;
-  ctx.fillRect(base.x - w * 0.42, base.y - 1.05 * s, w * 0.84, 0.3 * s);
-  // shirt
-  ctx.fillStyle = kit.shirt;
-  ctx.beginPath();
-  ctx.roundRect(base.x - w * 0.5, base.y - 1.62 * s, w, 0.62 * s, 0.08 * s);
-  ctx.fill();
-  // arms crossed in front
-  ctx.fillStyle = 'rgba(0,0,0,0.18)';
-  ctx.fillRect(base.x - w * 0.42, base.y - 1.12 * s, w * 0.84, 0.1 * s);
-  // head
-  ctx.fillStyle = '#c08457';
-  ctx.beginPath();
-  ctx.arc(base.x, base.y - 1.74 * s, 0.12 * s, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#1f1309';
-  ctx.beginPath();
-  ctx.arc(base.x, base.y - 1.78 * s, 0.12 * s, Math.PI, 0);
-  ctx.fill();
+function drawDefender(ctx, cam, p, i, jy, look, view) {
+  const t = view.t;
+  let pose = jy > 0.02 ? blend(POSES.cover, POSES.tuck, Math.min(1, jy / 0.3)) : POSES.cover;
+  let theta = 0;
+  const hit = view.wallHit;
+  if (hit && hit.i === i && t !== null && t - hit.t < 0.9) {
+    const u = 1 - (t - hit.t) / 0.9;
+    pose = blend(pose, POSES.flinch, Math.min(1, u * 2));
+    theta = 0.25 * u * (i % 2 ? 1 : -1);
+  }
+  // Pre-kick fidgeting
+  const sway = t === null ? Math.sin(view.time * 1.3 + look.phase) * 0.025 : 0;
+  drawFigure(ctx, cam, pose, { x: p.x + sway, y: jy + 0.97, z: p.z }, theta + sway, look);
 }
 
 function drawBall(ctx, cam, b, trail) {
@@ -536,21 +568,31 @@ function drawParticles(ctx, particles) {
   ctx.globalAlpha = 1;
 }
 
+function drawVignette(ctx, cam) {
+  const { W, H } = cam;
+  const g = ctx.createRadialGradient(W / 2, H * 0.55, Math.min(W, H) * 0.35, W / 2, H * 0.55, Math.max(W, H) * 0.8);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.38)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
 /**
- * view: { cam, round, keeper, ball, shot, time, aim, particles, postFlash }
+ * view: { cam, round, keeper, ball, t (shot time or null), net, trail,
+ *         wallHit, aim, particles, postFlash, crowd, time, keeperEnv }
  */
 export function drawScene(ctx, view) {
-  const { cam, round, keeper, ball, shot } = view;
-  const t = shot ? shot.t : 0;
+  const { cam, round, keeper, ball } = view;
+  const t = view.t;
   drawSky(ctx, cam);
   drawPitch(ctx, cam);
-  drawStands(ctx, cam);
-  drawNet(ctx, cam, shot && shot.net, t);
+  drawStands(ctx, cam, view.crowd);
+  drawNet(ctx, cam, view.net, t || 0);
 
-  const jy = shot ? wallJumpY(round, shot.t) : 0;
+  const jy = t !== null ? wallJumpY(round, t) : 0;
 
   // Shadows first (they lie on the grass under everything).
-  shadow(ctx, cam, keeper.hipX, KEEPER_Z, 0.45, 0.3);
+  shadow(ctx, cam, keeper.hipX, KEEPER_Z, keeper.hipY < 0.5 ? 0.9 : 0.45, 0.3);
   for (const p of round.wall.players) shadow(ctx, cam, p.x, p.z, 0.32 - jy * 0.15, 0.32);
   const lift = Math.max(0, ball.y - BALL_R);
   shadow(ctx, cam, ball.x, ball.z, BALL_R * (1.1 + lift * 0.15), Math.max(0.08, 0.4 - lift * 0.06));
@@ -558,12 +600,13 @@ export function drawScene(ctx, view) {
   // Depth-sorted actors.
   const items = [];
   const depth = (x, z) => toCam(cam, x, 0, z)[2];
-  items.push({ d: depth(keeper.hipX, KEEPER_Z), draw: () => drawKeeper(ctx, cam, keeper) });
-  for (const p of round.wall.players) {
-    items.push({ d: depth(p.x, p.z), draw: () => drawDefender(ctx, cam, p.x, p.z, jy, round.kit) });
-  }
+  items.push({ d: depth(keeper.hipX, KEEPER_Z), draw: () => drawKeeper(ctx, cam, keeper, view.keeperEnv) });
+  const looks = wallLooks(round);
+  round.wall.players.forEach((p, i) => {
+    items.push({ d: depth(p.x, p.z), draw: () => drawDefender(ctx, cam, p, i, jy, looks[i], view) });
+  });
   items.push({ d: depth(0, 0) - 0.01, draw: () => drawGoalFrame(ctx, cam, view.postFlash) });
-  items.push({ d: depth(ball.x, ball.z) - 0.02, draw: () => drawBall(ctx, cam, ball, shot && shot.trail) });
+  items.push({ d: depth(ball.x, ball.z) - 0.02, draw: () => drawBall(ctx, cam, ball, view.trail) });
   items.sort((a, b) => b.d - a.d);
   for (const it of items) it.draw();
 
@@ -573,5 +616,6 @@ export function drawScene(ctx, view) {
     if (p) ballScreen = { x: p.x, y: p.y, r: BALL_R * p.s };
   }
   drawAim(ctx, cam, view.aim, ballScreen);
+  drawVignette(ctx, cam);
   drawParticles(ctx, view.particles);
 }

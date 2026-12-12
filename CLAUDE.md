@@ -25,7 +25,8 @@ GitHub Pages.
 - `src/rounds.js` — daily/practice kick generation (wall, wind, keeper)
 - `src/physics.js` — ball flight (drag, Magnus, wind), bounces, collisions
 - `src/aim.js` — swipe → aim point, power and curl → launch velocity
-- `src/keeper.js` — goalkeeper tracking, dive and save logic
+- `src/keeper.js` — goalkeeper tracking, dive and save logic (+ cosmetic animation)
+- `src/figure.js` — jointed figure poses and drawing (keeper, wall)
 - `src/shot.js` — one kick: wall, keeper, woodwork, net, outcome and scoring
 - `src/camera.js`, `src/render.js` — perspective camera and canvas drawing
 - `src/audio.js` — procedural sound and vibration

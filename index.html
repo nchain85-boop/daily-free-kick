@@ -50,11 +50,20 @@
         <span id="kick-wall">No wall</span>
       </div>
       <div class="banner-keeper" id="kick-keeper"></div>
+      <div class="banner-keeper banner-weather" id="kick-weather"></div>
+      <div class="banner-keeper banner-goal" id="kick-goal"></div>
     </div>
 
     <div class="callout" id="callout" aria-live="polite">
       <div class="big" id="callout-big"></div>
       <div class="sub" id="callout-sub"></div>
+    </div>
+
+    <div class="shot-types" id="shot-types" role="radiogroup" aria-label="Shot type">
+      <button class="st on" data-type="curl" role="radio" aria-checked="true"><i>🌀</i><span>Curl</span></button>
+      <button class="st" data-type="knuckle" role="radio" aria-checked="false"><i>🦋</i><span>Knuckle</span></button>
+      <button class="st" data-type="driven" role="radio" aria-checked="false"><i>⚡</i><span>Driven</span></button>
+      <button class="st" data-type="chip" role="radio" aria-checked="false"><i>🪂</i><span>Chip</span></button>
     </div>
 
     <div class="hint" id="hint">
@@ -84,10 +93,12 @@
           <button class="tile" id="btn-locker"><span>🎨</span>Locker</button>
         </div>
         <div class="modes">
+          <button class="mode wide" id="mode-tour"><b>🌍 World Tour</b><small id="best-tour">30 hand-made free kicks across six venues</small></button>
           <button class="mode" id="mode-daily"><b>Daily 5</b><small>Same five kicks for everyone</small></button>
           <button class="mode" id="mode-practice"><b>Practice</b><small>Endless random free kicks</small></button>
           <button class="mode" id="mode-keeper"><b>Beat the Keeper</b><small id="best-keeper">Sudden death</small></button>
           <button class="mode" id="mode-targets"><b>Target Practice</b><small id="best-targets">60 seconds</small></button>
+          <button class="mode wide train" id="mode-training"><b>🎓 Training</b><small id="best-training">Five quick drills</small></button>
         </div>
         <div class="toggles">
           <label class="toggle"><span>Sound</span><input type="checkbox" id="opt-sound" /><i></i></label>
@@ -198,9 +209,12 @@
           <li><b>Swipe faster</b> for more power. Hard shots fly higher, so soften it to dip under the bar.</li>
           <li><b>Read the wind</b> and the wall. Walls sometimes jump, so you can go under them.</li>
           <li>Top corners, curlers, rockets and shots off the post earn <b>bonus points</b>.</li>
+          <li>Pick a <b>shot type</b> on the right (keys 1–4 on a keyboard): <b>Curl</b> bends it, <b>Knuckle</b> has no spin and wobbles (+30), <b>Driven</b> is hard and flat with topspin (+20 if it stays low), and <b>Chip</b> floats over the wall (+25).</li>
+          <li><b>Weather</b> changes things: rain makes the ball skid and the keeper may spill it, fog hides the goal, and in gusts the flags by the goal show when the wind drops. Goals in bad weather earn +15.</li>
+          <li>New to free kicks? <b>Training</b> walks you through aim, power, curl and more. The <b>World Tour</b> has 30 hand-made kicks with three stars each.</li>
           <li>Play all seven dailies in a week to lift the <b>Weekly Cup</b>. The menu has <b>Practice</b>, <b>Beat the Keeper</b> and <b>Target Practice</b> too.</li>
         </ul>
-        <div class="menu-actions"><button class="btn primary" data-close>Let's go</button></div>
+        <div class="menu-actions"><button class="btn ghost" id="btn-train">Training drills</button><button class="btn primary" data-close>Let's go</button></div>
       </div>
     </div>
 
@@ -219,6 +233,19 @@
     </div>
 
     <!-- Achievements -->
+    <div class="backdrop" id="tour" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+        <div class="sheet-head">
+          <div>
+            <div class="eyebrow" id="tour-count">0 of 90 stars</div>
+            <h2 id="tour-title">World Tour</h2>
+          </div>
+          <button class="close" data-close aria-label="Close">✕</button>
+        </div>
+        <div class="tour-venues" id="tour-venues"></div>
+      </div>
+    </div>
+
     <div class="backdrop" id="achs" hidden>
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="achs-title">
         <div class="sheet-head">

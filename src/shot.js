@@ -3,6 +3,7 @@ import {
 } from './constants.js';
 import { makeBall, stepBall, groundContact, collideCapsule } from './physics.js';
 import { createKeeper, updateKeeper, collideKeeper, keeperPose } from './keeper.js';
+import { windAt } from './weather.js';
 
 export function wallJumpY(round, t) {
   if (!round.wall.jump || t === null) return 0;
@@ -16,12 +17,18 @@ export function createShot(round, launch) {
   Object.assign(ball, {
     vx: launch.vx, vy: launch.vy, vz: launch.vz,
     wx: launch.wx, wy: launch.wy, wz: launch.wz,
+    kn: launch.knuckle || null,
   });
+  const keeper = createKeeper(round);
+  keeper.chipRead = launch.type === 'chip';
+  keeper.knuckled = launch.type === 'knuckle';
   return {
     round,
     launch,
     ball,
-    keeper: createKeeper(round),
+    keeper,
+    wet: !!round.weather && round.weather.id === 'rain',
+    apex: 0,
     t: 0,
     touches: { wall: false, keeper: false, post: false },
     crossed: null, // {x, y, goal}
@@ -92,8 +99,9 @@ export function stepShot(S, dt) {
   const pz = b.z;
   const px = b.x;
   const py = b.y;
-  stepBall(b, dt, R.wind);
-  if (groundContact(b, dt) && Math.abs(b.vy) > 1.5) emit(S, 'bounce', { v: b.vy });
+  stepBall(b, dt, windAt(R, S.t + (S.launch.gustT0 || 0)));
+  if (b.y > S.apex) S.apex = b.y;
+  if (groundContact(b, dt, S.wet) && Math.abs(b.vy) > 1.5) emit(S, 'bounce', { v: b.vy });
 
   // Defensive wall
   if (R.wall.players.length) {
@@ -122,6 +130,7 @@ export function stepShot(S, dt) {
     if (res) {
       S.touches.keeper = true;
       S.touchT = S.t;
+      if (res === 'spill') S.spilled = true;
       emit(S, 'keeper', { kind: res });
       if (res === 'catch') {
         S.caught = true;
@@ -235,9 +244,15 @@ function scoreGoal(S) {
   if (S.underWall) bonuses.push('UNDER THE WALL');
   if (S.touches.post) bonuses.push('OFF THE POST');
   if (Math.abs(c.x - S.launch.straightX) > 3 && !S.touches.wall && !S.touches.keeper) bonuses.push('BANANA');
-  if (S.launch.speed >= 29) bonuses.push('ROCKET');
+  if (S.launch.speed >= 29 && S.launch.type !== 'knuckle') bonuses.push('ROCKET');
+  if (S.launch.type === 'knuckle' && !S.touches.wall) bonuses.push('KNUCKLEBALL');
+  if (S.launch.type === 'driven' && c.y < 0.8) bonuses.push('LOW DRIVE');
+  if (S.launch.type === 'chip' && S.round.wall.players.length && S.apex > 3.2) bonuses.push('CHIPPED');
+  const lead = bonuses[0];
+  const wx = S.round.weather && S.round.weather.id;
+  if (wx && wx !== 'clear') bonuses.push('ALL WEATHER');
   const pts = POINTS.GOAL + bonuses.reduce((s, k) => s + POINTS.bonus[k], 0);
-  const label = S.touches.keeper ? 'GOAL! OFF THE KEEPER' : bonuses[0] ? `${bonuses[0]}!` : 'GOAL!';
+  const label = S.spilled ? 'SPILLED IT!' : S.touches.keeper ? 'GOAL! OFF THE KEEPER' : lead ? `${lead}!` : 'GOAL!';
   return { kind: 'GOAL', label, pts, bonuses, top: bonuses.includes('TOP BINS') };
 }
 

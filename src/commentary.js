@@ -87,6 +87,35 @@ const LINES = {
     'Agonisingly close! The keeper was beaten.',
     'Whistles past the post! So nearly a wonder goal.',
   ],
+  knuckle: [
+    'A knuckleball! It danced all over the place and the keeper was left guessing.',
+    'No spin, all wobble. That ball had a mind of its own.',
+    'Struck clean through the valve. It moved twice in the air!',
+  ],
+  driven: [
+    'Driven low and hard. It skimmed the turf all the way in.',
+    'Kept it down and drilled it into the bottom corner.',
+  ],
+  chip: [
+    'A delicate chip! Floated over everyone and dropped in.',
+    'The cheek of it! Lofted over the wall and under the bar.',
+  ],
+  spill: [
+    "Spilled it! The wet ball squirmed through the gloves and in!",
+    'The keeper got a hand to it but it was like holding a bar of soap. Goal!',
+  ],
+  rain: [
+    'Skidded through on the wet turf. Perfect for these conditions.',
+    'In the pouring rain, that is a gem of a finish.',
+  ],
+  fog: [
+    'Out of the murk and into the net! Did anyone actually see that?',
+    'The keeper never saw it coming through the fog.',
+  ],
+  gusty: [
+    'Timed with the wind perfectly. The gust carried it home.',
+    'Read the wind like a sailor. Into the net it goes.',
+  ],
   bullseye: ['Bullseye! Right in the middle of the target.', 'Dead centre. Pinpoint accuracy.'],
   ontarget: ['On target. Nicely placed.', "Hit the ring. That'll do."],
   offtarget: ['In the net, but nowhere near the target.', 'A goal, but the target wanted it elsewhere.'],
@@ -104,12 +133,17 @@ export function commentaryFor(o, ctx) {
     if (!pool) pool = o.kind === 'WOODWORK' ? LINES.woodwork : o.label.includes('OVER') ? LINES.over : LINES.wide;
   } else if (o.kind === 'GOAL') {
     if (ctx.run >= 3 && Math.random() < 0.6) pool = LINES.run3;
+    else if (b.includes('KNUCKLEBALL')) pool = LINES.knuckle;
+    else if (b.includes('CHIPPED')) pool = LINES.chip;
     else if (b.includes('TOP BINS')) pool = LINES.topbins;
     else if (b.includes('UNDER THE WALL')) pool = LINES.underwall;
     else if (b.includes('OFF THE POST')) pool = LINES.postin;
+    else if (o.label.includes('SPILLED')) pool = LINES.spill;
     else if (o.label.includes('KEEPER')) pool = LINES.offkeeper;
+    else if (ctx.weather && LINES[ctx.weather] && Math.random() < 0.5) pool = LINES[ctx.weather];
     else if (b.includes('BANANA')) pool = LINES.banana;
     else if (b.includes('ROCKET')) pool = LINES.rocket;
+    else if (b.includes('LOW DRIVE')) pool = LINES.driven;
     else if (ctx.dist >= 25) pool = LINES.long;
     else pool = LINES.goal;
   } else if (o.kind === 'SAVED') {

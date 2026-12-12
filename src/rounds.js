@@ -1,5 +1,6 @@
 import { rngFrom, mulberry32, range, sign, clamp } from './rng.js';
 import { GOAL_HALF_W, WALL_DIST, PLAYER_SPACING } from './constants.js';
+import { rollWeather, DAILY_WEATHER, PRACTICE_WEATHER } from './weather.js';
 
 const TIERS = [
   {
@@ -43,7 +44,11 @@ const KITS = [
   { shirt: '#0f766e', shorts: '#f8fafc' },
 ];
 
-export function buildRound(rng, tierIndex, index, custom) {
+/**
+ * weather: a rolled weather object, or a weights table to roll from the
+ * round's own keeper seed. Either way the rest of the round is unchanged.
+ */
+export function buildRound(rng, tierIndex, index, custom, weather = PRACTICE_WEATHER) {
   const T = custom || TIERS[tierIndex];
   const dist = range(rng, ...T.distance);
   const bx = clamp(range(rng, ...T.lateral), -dist * 0.55, dist * 0.55);
@@ -104,9 +109,12 @@ export function buildRound(rng, tierIndex, index, custom) {
     }
   }
 
+  const wx = weather.id ? weather : rollWeather(keeperSeed ^ 0x776561, weather);
+
   return {
     index,
     tier: tierIndex,
+    weather: wx,
     title: T.title,
     desc: T.desc,
     dist,
@@ -118,8 +126,14 @@ export function buildRound(rng, tierIndex, index, custom) {
   };
 }
 
+/** The day's weather: one forecast for all five kicks. */
+export function dailyWeather(dayKey) {
+  return rollWeather(Math.floor(rngFrom(`dfk-wx:${dayKey}`)() * 4294967296), DAILY_WEATHER);
+}
+
 export function dailyRounds(dayKey) {
-  return TIERS.map((_, i) => buildRound(rngFrom(`dfk:${dayKey}:${i}`), i, i));
+  const wx = dailyWeather(dayKey);
+  return TIERS.map((_, i) => buildRound(rngFrom(`dfk:${dayKey}:${i}`), i, i, undefined, wx));
 }
 
 /**
@@ -148,7 +162,7 @@ export function targetRound(seed, n) {
     title: 'Target Practice', desc: 'Hit the target.', wall: 0,
     distance: [17, 23], lateral: [-6, 6], wind: [0, 1.2], keeper: 0, jumpChance: 0,
   };
-  const round = buildRound(rng, -1, n, T);
+  const round = buildRound(rng, -1, n, T, { id: 'clear' });
   // Targets shrink as the run goes on and favour the corners.
   const r = Math.max(0.42, 0.75 - n * 0.02);
   const corner = rng() < 0.6;

@@ -11,6 +11,9 @@ export const BALLS = [
   { id: 'ruby', name: 'Ruby', base: '#fb7185', panel: '#4c0519', unlock: { level: 9 } },
   { id: 'golden', name: 'Golden', base: '#fcd34d', panel: '#92400e', glow: '#fbbf24', unlock: { ach: 'perfect' } },
   { id: 'inferno', name: 'Inferno', base: '#f97316', panel: '#450a0a', glow: '#f97316', unlock: { ach: 'streak7' } },
+  { id: 'storm', name: 'Storm', base: '#334155', panel: '#e0f2fe', glow: '#7dd3fc', unlock: { ach: 'allweather' } },
+  { id: 'butterfly', name: 'Butterfly', base: '#fef9c3', panel: '#a855f7', unlock: { ach: 'knuckle' } },
+  { id: 'globe', name: 'Globe', base: '#38bdf8', panel: '#16a34a', glow: '#7dd3fc', unlock: { ach: 'tourwin' } },
   { id: 'silverware', name: 'Silverware', base: '#e2e8f0', panel: '#b45309', glow: '#f8fafc', seams: true, unlock: { ach: 'cup1' } },
 ];
 
@@ -36,6 +39,7 @@ export const KITS = [
   { id: 'claret', name: 'Claret & Blue', shirt: '#7f1d3f', sleeve: '#7dd3fc', shorts: '#f8fafc', socks: '#7f1d3f', trim: '#f8fafc', unlock: { level: 4 } },
   { id: 'tangerine', name: 'Tangerine', shirt: '#f97316', sleeve: '#111827', shorts: '#111827', socks: '#f97316', trim: '#111827', unlock: { level: 6 } },
   { id: 'blackout', name: 'Blackout', shirt: '#0b0f19', sleeve: '#0b0f19', shorts: '#0b0f19', socks: '#fbbf24', trim: '#fbbf24', unlock: { level: 10 } },
+  { id: 'globetrotter', name: 'Globetrotter', shirt: '#0ea5e9', sleeve: '#f8fafc', shorts: '#0c4a6e', socks: '#0ea5e9', trim: '#facc15', unlock: { ach: 'tour45' } },
   { id: 'champions', name: 'Champions', shirt: '#f8fafc', sleeve: '#fbbf24', shorts: '#fbbf24', socks: '#f8fafc', trim: '#b45309', unlock: { ach: 'cupgold' } },
   { id: 'legend', name: 'Legend', shirt: '#fbbf24', sleeve: '#fbbf24', shorts: '#f8fafc', socks: '#fbbf24', trim: '#0b0f19', unlock: { ach: 'showdown' } },
 ];
@@ -62,6 +66,15 @@ export const ACHIEVEMENTS = [
   { id: 'cup1', icon: '🏆', name: 'Cup Run', desc: 'Finish all 7 dailies in one week.', test: (P) => P.cupsWon >= 1 },
   { id: 'cupgold', icon: '🥇', name: 'Golden Week', desc: 'Score 3000+ in one Weekly Cup.', test: (P) => P.bestWeek >= 3000 },
   { id: 'keeper10', icon: '🧤', name: 'Keeper Killer', desc: 'Score 10 in a row in Beat the Keeper.', test: (P) => P.keeperBest >= 10 },
+  { id: 'allweather', icon: '⛈️', name: 'All-Weather', desc: 'Score in rain, fog and gusts.', test: (P) => P.wxGoals.rain > 0 && P.wxGoals.fog > 0 && P.wxGoals.gusty > 0 },
+  { id: 'spill', icon: '🧼', name: 'Butterfingers', desc: 'Score when the keeper spills a wet ball.', test: (P) => P.spills >= 1 },
+  { id: 'knuckle', icon: '🦋', name: 'Butterfly', desc: 'Score a knuckleball.', test: (P) => P.knuckles >= 1 },
+  { id: 'chip', icon: '🪂', name: 'Lofted', desc: 'Score with a chip over the wall.', test: (P) => P.chips >= 1 },
+  { id: 'arsenal', icon: '🧰', name: 'Full Repertoire', desc: 'Score with all four shot types.', test: (P) => P.typeGoals.curl > 0 && P.typeGoals.knuckle > 0 && P.typeGoals.driven > 0 && P.typeGoals.chip > 0 },
+  { id: 'tour10', icon: '🌍', name: 'Passport', desc: 'Earn 10 World Tour stars.', test: (P) => P.tourStars >= 10 },
+  { id: 'tour45', icon: '✈️', name: 'Frequent Flyer', desc: 'Earn 45 World Tour stars.', test: (P) => P.tourStars >= 45 },
+  { id: 'tourwin', icon: '🏆', name: 'World Champion', desc: 'Score in The Trophy, the last World Tour kick.', test: (P) => P.tourWon >= 1 },
+  { id: 'tour90', icon: '💫', name: 'Perfectionist', desc: 'Earn all 90 World Tour stars.', test: (P) => P.tourStars >= 90 },
   { id: 'targets1000', icon: '🎯', name: 'Sharpshooter', desc: 'Score 1000 in Target Practice.', test: (P) => P.targetsBest >= 1000 },
 ];
 
@@ -71,6 +84,9 @@ const LIFETIME = {
   dailyDone: 0, perfect: 0, showdowns: 0, bestDaily: 0, dist: [0, 0, 0, 0, 0, 0],
   keeperBest: 0, targetsBest: 0, keeperRuns: 0, targetRuns: 0,
   cupsWon: 0, bestWeek: 0, lastCup: '',
+  wxGoals: { rain: 0, fog: 0, gusty: 0 }, spills: 0,
+  tourStars: 0, tourWon: 0,
+  knuckles: 0, chips: 0, typeGoals: { curl: 0, knuckle: 0, driven: 0, chip: 0 },
 };
 
 export function ensureProgress(save) {
@@ -159,7 +175,7 @@ export function weekSummary(save, dayKey) {
   return { week: weekStartKey(dayKey), days, total, done, complete: done === 7, medal, next };
 }
 
-export function applyKick(save, { mode, outcome, kickIndex, dayResults, dayDone, dayKey }) {
+export function applyKick(save, { mode, outcome, kickIndex, dayResults, dayDone, dayKey, weather, shotType, bonusXp = 0 }) {
   const prog = ensureProgress(save);
   const P = prog.stats;
   const before = new Set(ALL_ITEMS().filter((i) => isUnlocked(save, i)).map((i) => `${i.kind}:${i.id}`));
@@ -173,6 +189,11 @@ export function applyKick(save, { mode, outcome, kickIndex, dayResults, dayDone,
     if (goal) P.practiceGoals++;
   }
   if (goal) P.goals++;
+  if (goal && weather && weather in P.wxGoals) P.wxGoals[weather]++;
+  if (goal && outcome.label === 'SPILLED IT!') P.spills++;
+  if (b.includes('KNUCKLEBALL')) P.knuckles++;
+  if (b.includes('CHIPPED')) P.chips++;
+  if (goal && shotType && shotType in P.typeGoals) P.typeGoals[shotType]++;
   if (b.includes('TOP BINS')) P.topBins++;
   if (b.includes('BANANA')) P.bananas++;
   if (b.includes('ROCKET')) P.rockets++;
@@ -185,7 +206,7 @@ export function applyKick(save, { mode, outcome, kickIndex, dayResults, dayDone,
   if (mode === 'daily' && goal && kickIndex === 4) P.showdowns++;
 
   // Practice and challenges earn half XP so the daily stays the main event.
-  const xp = Math.round(outcome.pts * (mode === 'daily' ? 1 : 0.5)) + (mode === 'daily' ? 10 : 2);
+  const xp = Math.round(outcome.pts * (mode === 'daily' ? 1 : 0.5)) + (mode === 'daily' ? 10 : 2) + bonusXp;
   prog.xp += xp;
 
   let runOfGoals = 0;

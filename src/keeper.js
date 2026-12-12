@@ -49,6 +49,11 @@ export function createKeeper(round) {
   const err = (0.1 + 0.45 * (1 - a)) * T.err;
   k.noiseX = gauss(rng) * err;
   k.noiseY = gauss(rng) * err * 0.5;
+  // Weather: fog delays his read; rain makes the ball hard to hold.
+  const wx = round.weather ? round.weather.id : 'clear';
+  if (wx === 'fog') k.reactDelay += 0.04;
+  k.wet = wx === 'rain';
+  k.spill = k.wet && rng() < 0.35;
   return k;
 }
 
@@ -82,16 +87,24 @@ export function keeperPose(k) {
 }
 
 function predict(k, ball) {
-  // The keeper reads the ball's current flight but cannot see spin or feel
+  // The keeper reads the ball's current flight, including the dip or float of
+  // top- and backspin, but cannot see sidespin, a knuckleball's wobble or feel
   // the wind, so a curler that bends late can still fool him.
-  let p = flyToPlane(ball, KEEPER_Z, { spin: false });
+  let p = flyToPlane({ ...ball, wy: 0 }, KEEPER_Z, { spin: true });
   if (!p) return null;
   // Elite keepers (the late tiers) partly read the bend as well.
   if (k.read > 0) {
     const q = flyToPlane(ball, KEEPER_Z, { spin: true });
     if (q) p = { x: lerp(p.x, q.x, k.read), y: lerp(p.y, q.y, k.read), t: lerp(p.t, q.t, k.read) };
   }
-  return { x: p.x + k.noiseX, y: clamp(p.y + k.noiseY, 0.12, 2.9), t: p.t };
+  // A floated chip gives him all the time in the world to read it.
+  // A knuckleball's flutter makes him misjudge it.
+  // A slow ball (a roller or a weak shot under 16 m/s) is easier to line up.
+  const sp = Math.hypot(ball.vx, ball.vy, ball.vz);
+  const slow = clamp((sp - 6) / 10, 0.6, 1);
+  const nm = (k.chipRead ? 0.25 : k.knuckled ? 1.35 : 1) * slow;
+  const kx = k.knuckled ? Math.sign(k.noiseX || 1) * 0.12 : 0;
+  return { x: p.x + k.noiseX * nm + kx, y: clamp(p.y + k.noiseY * nm, 0.12, 2.9), t: p.t };
 }
 
 function diveDuration(k, dist, low = false) {
@@ -112,9 +125,12 @@ function commitDive(k, p, shotT) {
   const z = k.size || 1;
   const dx = p.x - k.hipX;
   let theta = clamp(Math.atan2(dx, p.y - 0.9 * z), -1.75, 1.75);
-  if (Math.abs(dx) < 0.45 && p.y < 1.9 * z) theta *= 0.4; // straight at him: stay big
-  const hipX = clamp(p.x - Math.sin(theta) * ARM * z, k.hipX - k.maxTravel, k.hipX + k.maxTravel);
-  const hipY = clamp(p.y - Math.cos(theta) * ARM * z, 0.32, 1.35 * z);
+  const atHim = Math.abs(dx) < 0.45;
+  const ground = atHim && p.y < 0.6; // low and straight at him: drop and smother it
+  if (atHim && p.y < 1.9 * z && !ground) theta *= 0.4; // straight at him: stay big
+  if (ground) theta = 0;
+  const hipX = ground ? p.x : clamp(p.x - Math.sin(theta) * ARM * z, k.hipX - k.maxTravel, k.hipX + k.maxTravel);
+  const hipY = ground ? 0.42 : clamp(p.y - Math.cos(theta) * ARM * z, 0.32, 1.35 * z);
   k.phase = 'dive';
   k.to = { hipX, hipY, theta };
   k.diveDur = diveDuration(k, Math.hypot(hipX - k.hipX, hipY - k.hipY), p.y < 0.8);
@@ -139,7 +155,8 @@ export function updateKeeper(k, shotT, ball, dt) {
       return;
     }
     // Shuffle across while reading the flight, then dive as late as he can.
-    const want = clamp(p.x, k.x0 - 1.2, k.x0 + 1.2);
+    const span = k.chipRead ? 2.6 : 1.2; // a slow chip gives him time to get across
+    const want = clamp(p.x, k.x0 - span, k.x0 + span);
     const step = clamp(want - k.hipX, -k.shuffle * dt, k.shuffle * dt);
     k.hipX += step;
     k.stepV = step / dt;
@@ -148,7 +165,7 @@ export function updateKeeper(k, shotT, ball, dt) {
     const need = diveDuration(k, Math.max(0, reach - 1.0 * z), p.y < 0.8) + 0.04;
     // The Gambler picks a side almost as soon as he reacts.
     const guess = k.gamble && shotT >= k.reactDelay + 0.12 && p.t < 0.7;
-    if (guess || p.t <= need || reach < 0.35) commitDive(k, p, shotT);
+    if (guess || p.t <= need || (reach < 0.35 && p.t < 0.4)) commitDive(k, p, shotT);
   }
   if ((k.phase === 'dive' || k.phase === 'watch') && k.to) {
     const u = clamp((shotT - k.diveStart) / k.diveDur, 0, 1);
@@ -164,6 +181,7 @@ export function updateKeeper(k, shotT, ball, dt) {
  * Ball against the keeper's body. Returns 'catch', 'parry' or null.
  */
 export function collideKeeper(k, ball) {
+  if (k.spilled) return null;
   const p = keeperPose(k);
   const z = KEEPER_Z;
   const parts = [
@@ -177,7 +195,16 @@ export function collideKeeper(k, ball) {
     if (hit && hit.speed > 0) {
       const nearHands = Math.hypot(ball.x - (p.handL.x + p.handR.x) / 2, ball.y - (p.handL.y + p.handR.y) / 2) < 0.45;
       const chest = a === p.hip && Math.abs(k.theta) < 0.6;
-      if (hit.speed < 15 && (nearHands || chest)) return 'catch';
+      if (hit.speed < (k.wet ? 11 : 15) && (nearHands || chest)) return 'catch';
+      if (k.spill && nearHands && hit.speed > 16) {
+        // Wet ball: it squirms through his gloves and dribbles on toward goal.
+        k.spilled = true;
+        ball.z = z - 0.3;
+        ball.vx *= 0.3;
+        ball.vy = Math.max(0.6, Math.abs(ball.vy) * 0.2);
+        ball.vz = -hit.speed * 0.3;
+        return 'spill';
+      }
       // Parry: push it away from goal and out toward the nearest post.
       ball.vx += Math.sign(ball.x - k.hipX || 1) * 2.5;
       ball.vz = Math.max(ball.vz, 2);

@@ -718,13 +718,16 @@ button {
   background: #0b1a24;
   border: 1px solid var(--border);
   padding: 10px 16px;
-  border-radius: 999px;
+  border-radius: 18px;
   font-size: 13px;
   font-weight: 700;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.2s ease;
-  white-space: nowrap;
+  width: max-content;
+  max-width: min(92vw, 520px);
+  text-align: center;
+  line-height: 1.35;
 }
 
 .toast.show {
@@ -1423,4 +1426,193 @@ body.replaying .commentary {
   border-radius: 50%;
   margin-right: 5px;
   vertical-align: 0;
+}
+
+/* ---------- Shot type picker ---------- */
+.shot-types {
+  position: fixed;
+  right: calc(10px + var(--safe-r, 0px));
+  top: 50%;
+  transform: translateY(-10%);
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: opacity 0.2s, transform 0.2s;
+}
+
+.shot-types.hide,
+body.replaying .shot-types {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(12px, -10%);
+}
+
+.shot-types .st {
+  width: 58px;
+  height: 54px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 19, 27, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.shot-types .st i {
+  font-style: normal;
+  font-size: 20px;
+  line-height: 1;
+  filter: grayscale(0.6);
+  opacity: 0.8;
+}
+
+.shot-types .st.on {
+  color: var(--text);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(56, 242, 157, 0.25);
+}
+
+.shot-types .st.on i {
+  filter: none;
+  opacity: 1;
+}
+
+@media (max-height: 560px) {
+  .shot-types {
+    top: 72px;
+    transform: none;
+    flex-direction: row;
+    right: 50%;
+    margin-right: -134px;
+  }
+  .shot-types .st {
+    width: 62px;
+    height: 44px;
+  }
+}
+
+/* ---------- World Tour ---------- */
+.mode.wide {
+  grid-column: span 2;
+  min-height: 0;
+  background: linear-gradient(120deg, rgba(56, 189, 248, 0.14), rgba(56, 242, 157, 0.1));
+}
+
+.tour-venues {
+  display: grid;
+  gap: 14px;
+  margin-top: 6px;
+}
+
+.venue-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.venue-head b {
+  font-size: 15px;
+}
+
+.venue-head small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.venue-head .vstars {
+  color: #fbbf24;
+  font-weight: 800;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.venue.locked .venue-head {
+  opacity: 0.55;
+}
+
+.levels {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.lvl {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 8px 2px 6px;
+  font: inherit;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.lvl b {
+  font-size: 16px;
+}
+
+.lvl small {
+  font-size: 9.5px;
+  color: var(--muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 3px;
+}
+
+.lvl i {
+  font-style: normal;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #fbbf24;
+}
+
+.lvl i .off {
+  color: rgba(255, 255, 255, 0.2);
+}
+
+.lvl:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.lvl.current {
+  border-color: var(--accent);
+}
+
+.banner-goal b {
+  color: #fbbf24;
+}
+
+.banner-goal.wrap {
+  white-space: normal;
+  max-width: 320px;
+  margin-left: auto;
+  margin-right: auto;
+  line-height: 1.35;
+}
+
+.menu-actions .btn.ghost + .btn.primary {
+  margin-left: 8px;
+}
+
+.mode.wide.train {
+  background: rgba(255, 255, 255, 0.04);
 }

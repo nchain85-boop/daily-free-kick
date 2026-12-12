@@ -818,6 +818,119 @@ function drawWeather(ctx, cam) {
   }
 }
 
+// ---------- forecast weather (rain, fog, gusts) ----------
+const FLAGS = [[-(GOAL_HALF_W + 1.1), '#e11d48', '#f8fafc'], [GOAL_HALF_W + 1.1, '#facc15', '#0f172a']];
+
+/** Flags either side of the goal stream with the wind: the gust tell. */
+function drawFlags(ctx, cam, wind, time) {
+  const w = wind || { x: 0, z: 0 };
+  const s = Math.hypot(w.x, w.z);
+  const dx = s > 0.3 ? w.x / s : 1;
+  const dz = s > 0.3 ? w.z / s : 0;
+  const ext = Math.min(1, Math.max(0.12, s / 6));
+  const L = 1.3;
+  const FH = 0.85;
+  const top = 3.4;
+  FLAGS.forEach(([fx, c1, c2], i) => {
+    const fz = -3.0;
+    worldLine(ctx, cam, [fx, 0, fz], [fx, top + 0.1, fz], 0.06, '#e2e8f0', 2);
+    const upper = [];
+    const lower = [];
+    const n = 10;
+    for (let j = 0; j <= n; j++) {
+      const u = j / n;
+      const wave = Math.sin(time * (3 + 7 * ext) - u * 5 + i) * 0.12 * u * (0.3 + ext);
+      const reach = L * u * ext;
+      const sag = L * u * (1 - ext) * 0.95;
+      const x = fx + dx * reach - dz * wave;
+      const z = fz + dz * reach + dx * wave;
+      const y = top - sag;
+      // A limp flag hangs down the pole, so its "height" turns sideways.
+      upper.push([x, y, z]);
+      lower.push([x + dx * (1 - ext) * FH * 0.4, y - FH * (0.35 + 0.65 * ext) - (1 - ext) * 0.2, z]);
+    }
+    fillPoly(ctx, cam, [...upper, ...lower.reverse()], c1);
+    const mid = upper.map((p, j) => [p[0], p[1] - FH * 0.42 * (0.35 + 0.65 * ext), p[2]]);
+    polyline(ctx, cam, mid, c2, 1.5);
+  });
+}
+
+const drops = [];
+const splashes = [];
+const wisps = [];
+
+function fogColor(a) {
+  return rgba(mixHex(T.sky[2], '#9aa8b5', 0.65), a);
+}
+
+/** A band of fog over everything at least `d` metres from the camera. */
+function fogLayer(ctx, cam, d, a) {
+  const p = project(cam, cam.x + cam.fx * d, 0, cam.z + cam.fz * d);
+  const y = p ? Math.min(cam.H, Math.max(0, p.y)) : cam.H;
+  const g = ctx.createLinearGradient(0, 0, 0, Math.min(cam.H, y + cam.H * 0.08));
+  g.addColorStop(0, fogColor(a));
+  g.addColorStop(Math.max(0, Math.min(0.99, y / Math.max(1, y + cam.H * 0.08))), fogColor(a));
+  g.addColorStop(1, fogColor(0));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, cam.W, Math.min(cam.H, y + cam.H * 0.08));
+}
+
+function drawFogWisps(ctx, cam, time) {
+  while (wisps.length < 7) {
+    wisps.push({ x: Math.random(), y: 0.25 + Math.random() * 0.45, r: 0.25 + Math.random() * 0.3, v: 0.004 + Math.random() * 0.01 });
+  }
+  for (const f of wisps) {
+    f.x += f.v / 60;
+    if (f.x > 1.4) f.x = -0.4;
+    const x = f.x * cam.W;
+    const y = f.y * cam.H + Math.sin(time * 0.3 + f.r * 9) * 8;
+    const r = f.r * Math.max(cam.W, cam.H);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, fogColor(0.18));
+    g.addColorStop(1, fogColor(0));
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+}
+
+function drawRain(ctx, cam, wind) {
+  const { W, H } = cam;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
+  ctx.fillRect(0, 0, W, H);
+  const slant = Math.max(-0.5, Math.min(0.5, ((wind && wind.x) || 0) * 0.06)) + 0.08;
+  while (drops.length < 190) {
+    drops.push({ x: Math.random() * W * 1.3 - W * 0.15, y: Math.random() * H, z: 0.35 + Math.random() * 0.65 });
+  }
+  ctx.strokeStyle = 'rgba(203, 225, 255, 0.32)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (const d of drops) {
+    const len = 10 + d.z * 22;
+    const v = 14 + d.z * 16;
+    d.y += v;
+    d.x += v * slant;
+    if (d.y > H + len) {
+      d.y = -len - Math.random() * 40;
+      d.x = Math.random() * W * 1.3 - W * 0.15;
+      if (Math.random() < 0.5) splashes.push({ x: Math.random() * W, y: H * (0.55 + Math.random() * 0.45), life: 0.25 });
+    }
+    ctx.moveTo(d.x, d.y);
+    ctx.lineTo(d.x - len * slant, d.y - len);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(203, 225, 255, 0.4)';
+  for (const sp of splashes) {
+    sp.life -= 1 / 60;
+    const k = 1 - sp.life / 0.25;
+    ctx.globalAlpha = Math.max(0, 1 - k);
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sp.y, 2 + k * 7, 0.8 + k * 2, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  for (let i = splashes.length - 1; i >= 0; i--) if (splashes[i].life <= 0) splashes.splice(i, 1);
+}
+
 export function drawScene(ctx, view) {
   const { cam, round, keeper, ball } = view;
   T = THEMES[view.theme] || THEMES.night;
@@ -825,6 +938,10 @@ export function drawScene(ctx, view) {
   drawSky(ctx, cam);
   drawPitch(ctx, cam);
   drawStands(ctx, cam, view.crowd);
+  drawFlags(ctx, cam, view.wind || round.wind, view.time || 0);
+  const wx = round.weather ? round.weather.id : 'clear';
+  const fog = wx === 'fog';
+  if (fog) fogLayer(ctx, cam, 34, 0.62);
   drawNet(ctx, cam, view.net, t || 0);
 
   const jy = t !== null ? wallJumpY(round, t) : 0;
@@ -853,6 +970,11 @@ export function drawScene(ctx, view) {
     const kv = view.kicker;
     items.push({ d: depth(kv.at.x, kv.at.z), draw: () => drawKicker(ctx, cam, kv, view.kit) });
   }
+  if (fog) {
+    for (const [d, a] of [[30, 0.3], [22, 0.26], [15, 0.16], [10, 0.08]]) {
+      items.push({ d, draw: () => fogLayer(ctx, cam, d, a) });
+    }
+  }
   items.sort((a, b) => b.d - a.d);
   for (const it of items) it.draw();
 
@@ -864,6 +986,8 @@ export function drawScene(ctx, view) {
   drawAim(ctx, cam, view.aim, ballScreen);
   drawVignette(ctx, cam);
   drawWeather(ctx, cam);
+  if (wx === 'rain') drawRain(ctx, cam, view.wind);
+  if (fog) drawFogWisps(ctx, cam, view.time || 0);
   drawParticles(ctx, view.particles);
 }
 

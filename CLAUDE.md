@@ -22,7 +22,23 @@ GitHub Pages.
 ## Layout
 
 - `src/constants.js` — dimensions and tuning knobs
-- `src/rounds.js` — daily/practice kick generation (wall, wind, keeper)
+- `src/rounds.js` — daily/practice kick generation (wall, wind, keeper, weather)
+- Shot types live in `SHOT_TYPES` in `src/aim.js`. `computeLaunch(..., type)` returns
+  `launch.type` and, for a knuckleball, `launch.knuckle` (wobble parameters hashed from the
+  launch). The wobble runs in `stepBall` only; `flyToPlane` (keeper and aim predictions)
+  leaves it out. The balance check only fires curlers.
+- `src/tour.js` — World Tour level specs (`LEVELS`), `tourRound`, star rules and unlocks.
+  Each level builds its round from a fixed seed, so it never changes between visits.
+  Saved under `save.tour.stars`.
+- `src/training.js` — the five drills, their pass checks and the ghost swipe
+  parameters. `ghostGeom()` in main.js inverts `analyzeSwipe`, so copying the ghost
+  at its own speed reproduces its aim, curl and power.
+- `src/weather.js` — weather table, rolls and `windAt` (gusts). Weather is rolled from
+  its own seed (`dfk-wx:<day>` for the daily, the keeper seed for other rounds), so it never
+  changes a round's wall, wind or distance. Gusts depend on the shot clock plus
+  `launch.gustT0` (the pre-kick weather clock when the ball was struck), which keeps
+  the flight deterministic for a given round and launch. Rain also changes the turf in
+  `groundContact` and lets the keeper spill.
 - `src/physics.js` — ball flight (drag, Magnus, wind), bounces, collisions
 - `src/aim.js` — swipe → aim point, power and curl → launch velocity
 - `src/keeper.js` — goalkeeper tracking, dive and save logic (+ cosmetic animation).

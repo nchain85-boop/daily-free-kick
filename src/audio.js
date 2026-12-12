@@ -7,6 +7,8 @@ let enabled = true;
 let crowd = null;
 let crowdBase = 0.035; // the crowd bed rises as the atmosphere builds
 let chantUntil = 0;
+let amb = null; // weather bed: rain hiss or wind
+let ambId = 'clear';
 
 function ensure() {
   if (!enabled) return null;
@@ -158,7 +160,50 @@ function voices(c, t, f0, dur, gain) {
   }
 }
 
+function startAmbience() {
+  const c = ensure();
+  if (!c || amb) return;
+  const src = c.createBufferSource();
+  src.buffer = noiseBuffer(c, 3);
+  src.loop = true;
+  const f = c.createBiquadFilter();
+  const g = c.createGain();
+  g.gain.value = 0;
+  src.connect(f);
+  f.connect(g);
+  g.connect(master);
+  src.start();
+  amb = { f, g };
+}
+
 export const Sound = {
+  /** Weather bed: rain hiss, a low wind for gusts, or nothing. */
+  weather(id) {
+    ambId = id;
+    if (!ctx) return;
+    startAmbience();
+    if (!amb) return;
+    const now = ctx.currentTime;
+    if (id === 'rain') {
+      amb.f.type = 'highpass';
+      amb.f.frequency.value = 2600;
+      amb.f.Q.value = 0.4;
+    } else {
+      amb.f.type = 'lowpass';
+      amb.f.frequency.value = 380;
+      amb.f.Q.value = 0.9;
+    }
+    const level = id === 'rain' ? 0.06 : id === 'gusty' ? 0.02 : id === 'fog' ? 0.012 : 0;
+    amb.g.gain.cancelScheduledValues(now);
+    amb.g.gain.setTargetAtTime(level, now, 0.6);
+  },
+  /** 0..1 gust strength: the wind bed swells with it. */
+  gust(k) {
+    if (!amb || !ctx || ambId !== 'gusty') return;
+    const now = ctx.currentTime;
+    amb.g.gain.setTargetAtTime(0.015 + k * 0.09, now, 0.25);
+    amb.f.frequency.setTargetAtTime(300 + k * 500, now, 0.25);
+  },
   /** 0..1: how loud the crowd bed sits between kicks. */
   crowdLevel(x) {
     crowdBase = 0.035 + Math.max(0, Math.min(1, x)) * 0.05;
@@ -195,7 +240,10 @@ export const Sound = {
     chantUntil = c.currentTime + 0.2 + bars * beat * 5;
   },
   unlock() {
-    if (ensure()) startCrowd();
+    if (ensure()) {
+      startCrowd();
+      if (!amb && ambId !== 'clear') this.weather(ambId);
+    }
   },
   setEnabled(on) {
     enabled = on;

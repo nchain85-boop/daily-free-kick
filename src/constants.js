@@ -41,5 +41,9 @@ export const POINTS = {
     'OFF THE POST': 25,
     BANANA: 25,
     ROCKET: 15,
+    'ALL WEATHER': 15,
+    KNUCKLEBALL: 30,
+    'LOW DRIVE': 20,
+    CHIPPED: 25,
   },
 };

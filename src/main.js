@@ -1,9 +1,9 @@
 import './style.css';
 import { AIM_GAIN, SIM_DT, GOAL_H, KEEPER_Z } from './constants.js';
 import { utcDayKey, dayNumber, msUntilNextDay, formatCountdown } from './daily.js';
-import { dailyRounds, practiceRound, keeperRound, targetRound } from './rounds.js';
+import { dailyRounds, dailyWeather, practiceRound, keeperRound, targetRound } from './rounds.js';
 import { makeBall } from './physics.js';
-import { analyzeSwipe, computeLaunch } from './aim.js';
+import { analyzeSwipe, computeLaunch, SHOT_TYPES } from './aim.js';
 import { KEEPER_TYPES, createKeeper, idleKeeper, animateKeeper } from './keeper.js';
 import { createShot, stepShot, isDramatic } from './shot.js';
 import { makeCamera, makeLookCamera, aimCamera, placeCamera, project, unprojectToGoalPlane } from './camera.js';
@@ -16,6 +16,9 @@ import { renderLevel, renderStats, renderAchievements, renderLocker, renderCup }
 import { initPWA } from './pwa.js';
 import { renderShareCard, canvasToFile, compactPath } from './sharecard.js';
 import { commentaryFor } from './commentary.js';
+import { WEATHER, windAt, gustLevel, gustVector } from './weather.js';
+import { DRILLS, drillRound, drillPassed, trainingSave } from './training.js';
+import { TOUR, VENUES, tourRound, starsFor, tourSave, totalStars, venueUnlocked, levelUnlocked } from './tour.js';
 import { createKicker, startRunUp, snapToStrike, setKickerMood, updateKicker, kickerView } from './kicker.js';
 
 const $ = (id) => document.getElementById(id);
@@ -68,6 +71,8 @@ const G = {
   chShots: [],
   run: 0, // goals in a row this session (drives the crowd)
   moodAt: 0,
+  wxClock: 0, // drives gusts before the kick; the shot starts from it
+  shotType: 'curl',
 };
 
 let W = 0;
@@ -90,7 +95,7 @@ function resize() {
     }
   }
 }
-window.addEventListener('resize', resize);
+window.addEventListener('resize', () => { resize(); placeHint(); });
 resize();
 
 // ---------------------------------------------------------------- modes
@@ -140,6 +145,159 @@ function nextPracticeRound() {
   setupKick(practiceRound(practiceSeed, G.practiceKicks));
 }
 
+function loadTraining(i) {
+  const D = DRILLS[i];
+  G.mode = 'training';
+  G.run = 0;
+  G.results = [];
+  G.score = 0;
+  G.drillIndex = i;
+  setShotType(D.type, true);
+  setupKick(drillRound(D, i));
+}
+
+function nextDrill() {
+  const i = G.drillIndex + 1;
+  if (i < DRILLS.length) {
+    loadTraining(i);
+    return;
+  }
+  toast('Training complete! Try the World Tour next.');
+  loadTour(TOUR[0]);
+}
+
+/** The swipe that would pass this drill, in screen space. */
+function ghostGeom() {
+  const g = G.round.drill && G.round.drill.ghost;
+  const bs = ballScreen();
+  const tp = g && project(G.cam, g.x, g.y, 0);
+  if (!bs || !tp) return null;
+  const ex = bs.x + (tp.x - bs.x) / AIM_GAIN;
+  const ey = bs.y + (tp.y - bs.y) / AIM_GAIN;
+  const cx = ex - bs.x;
+  const cy = ey - bs.y;
+  const len = Math.hypot(cx, cy);
+  // Invert analyzeSwipe: the bow that gives this curl.
+  const bow = g.curl ? (-g.curl / 4 - Math.sign(g.curl) * 0.035) * len : 0;
+  const nx = -cy / len;
+  const ny = cx / len;
+  const kx = bs.x + cx / 2 + nx * bow * 2;
+  const ky = bs.y + cy / 2 + ny * bow * 2;
+  const dur = len / H / (0.5 + 2.3 * g.power);
+  const at = (s) => ({
+    x: (1 - s) * (1 - s) * bs.x + 2 * (1 - s) * s * kx + s * s * ex,
+    y: (1 - s) * (1 - s) * bs.y + 2 * (1 - s) * s * ky + s * s * ey,
+  });
+  return { bs, kx, ky, ex, ey, dur, at };
+}
+
+/** The ghost finger: loops the swipe that would pass this drill. */
+function drawGhost() {
+  const geo = ghostGeom();
+  if (!geo) return;
+  const { bs, kx, ky, ex, ey, dur, at } = geo;
+  const cycle = dur + 1.4;
+  const t = (G.time % cycle) - 0.5;
+  const u = Math.max(0, Math.min(1, t / dur));
+  const fade = t > dur ? Math.max(0, 1 - (t - dur) / 0.8) : t < 0 ? 0.4 : 1;
+  ctx.save();
+  ctx.globalAlpha = 0.35 * Math.max(0.4, fade);
+  ctx.setLineDash([5, 8]);
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(bs.x, bs.y);
+  ctx.quadraticCurveTo(kx, ky, ex, ey);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (t >= 0) {
+    ctx.globalAlpha = 0.85 * fade;
+    ctx.strokeStyle = '#38f29d';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let j = 0; j <= 20; j++) {
+      const p = at((u * j) / 20);
+      if (j) ctx.lineTo(p.x, p.y);
+      else ctx.moveTo(p.x, p.y);
+    }
+    ctx.stroke();
+    const f = at(u);
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#38f29d';
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function loadTour(L) {
+  G.mode = 'tour';
+  G.run = 0;
+  G.results = [];
+  G.score = 0;
+  G.tourLevel = L;
+  G.practiceKicks = 0;
+  G.practiceGoals = 0;
+  setupKick(tourRound(L));
+  toast(`${L.venue + 1}-${L.num} ${L.name}: ${L.tip}`);
+}
+
+const starStr = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
+
+function renderTour() {
+  const T = tourSave(save);
+  const total = totalStars(save);
+  $('tour-count').textContent = `${total} of ${TOUR.length * 3} stars`;
+  const root = $('tour-venues');
+  root.innerHTML = '';
+  VENUES.forEach((V, vi) => {
+    const open = venueUnlocked(save, vi);
+    const levels = TOUR.filter((L) => L.venue === vi);
+    const got = levels.reduce((s, L) => s + (T.stars[L.id] || 0), 0);
+    const sec = document.createElement('section');
+    sec.className = `venue${open ? '' : ' locked'}`;
+    sec.innerHTML = '<div class="venue-head"><div><b></b><small></small></div><span class="vstars"></span></div><div class="levels"></div>';
+    sec.querySelector('b').textContent = `${vi + 1}. ${V.name}`;
+    sec.querySelector('small').textContent = open ? V.blurb : `Needs ${V.need} stars to open`;
+    sec.querySelector('.vstars').textContent = open ? `★ ${got}/15` : `🔒 ${V.need}★`;
+    const grid = sec.querySelector('.levels');
+    for (const L of levels) {
+      const b = document.createElement('button');
+      const ok = levelUnlocked(save, L);
+      const n = T.stars[L.id] || 0;
+      b.className = `lvl${G.mode === 'tour' && G.tourLevel === L ? ' current' : ''}`;
+      b.disabled = !ok;
+      b.innerHTML = `<b>${ok ? L.num : '🔒'}</b><small></small><i>${'★'.repeat(n)}<span class="off">${'★'.repeat(3 - n)}</span></i>`;
+      b.querySelector('small').textContent = L.name;
+      b.addEventListener('click', () => {
+        if (!canSwitch()) return;
+        closeSheets();
+        hideCallout();
+        loadTour(L);
+      });
+      grid.appendChild(b);
+    }
+    root.appendChild(sec);
+  });
+}
+
+function openTour() {
+  renderTour();
+  openSheet('tour');
+}
+
+function nextTourLevel() {
+  const L = G.tourLevel;
+  const next = TOUR[L.i + 1];
+  if (next && levelUnlocked(save, next)) loadTour(next);
+  else openTour();
+}
+
 function loadChallenge(mode) {
   G.mode = mode;
   G.run = 0;
@@ -159,6 +317,12 @@ function nextChallengeRound() {
 }
 
 function setupKick(round) {
+  if (round.target) round.target.hit = false;
+  const wxId = round.weather ? round.weather.id : 'clear';
+  if (!G.round || !G.round.weather || G.round.weather.id !== wxId) {
+    Sound.weather(wxId);
+    if (wxId !== 'clear') toast(`${WEATHER[wxId].icon} ${WEATHER[wxId].name}: ${WEATHER[wxId].blurb}`);
+  }
   G.round = round;
   G.cam = makeCamera(round, W, H);
   G.keeper = createKeeper(round);
@@ -179,7 +343,7 @@ function setupKick(round) {
   if (G.run >= 2 && G.mode !== 'targets') Sound.chant(G.run - 1);
   $('actions').hidden = true;
   $('banner').classList.remove('hide');
-  const firstKick = G.mode === 'daily' ? G.results.length === 0 : G.mode === 'practice' ? G.practiceKicks === 0 : G.kicks === 0;
+  const firstKick = G.mode === 'daily' ? G.results.length === 0 : G.mode === 'practice' ? G.practiceKicks === 0 : G.mode === 'tour' || G.mode === 'training' ? false : G.kicks === 0;
   $('hint').classList.toggle('hide', !firstKick);
   renderHud();
 }
@@ -199,7 +363,8 @@ function aimTarget(a) {
   if (!bs) return null;
   const p = unprojectToGoalPlane(G.cam, bs.x + a.cx * AIM_GAIN, bs.y + a.cy * AIM_GAIN);
   const t = p || { x: 0, y: 6 };
-  return { x: clamp(t.x, -9, 9), y: clamp(t.y, 0.11, 5.5) };
+  const maxY = SHOT_TYPES[G.shotType].maxY || 5.5;
+  return { x: clamp(t.x, -9, 9), y: clamp(t.y, 0.11, maxY) };
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -239,7 +404,7 @@ canvas.addEventListener('pointermove', (e) => {
   const s = analyzeSwipe(a.samples, H);
   if (s) {
     a.target = aimTarget(s);
-    a.curl = s.curl;
+    a.curl = s.curl * SHOT_TYPES[G.shotType].curl;
     a.power = s.power;
   }
 });
@@ -277,6 +442,34 @@ function runUp(target, power, curl) {
   startRunUp(G.kicker, () => launchShot(target, power, curl, true));
 }
 
+function setShotType(type, force = false) {
+  if (!SHOT_TYPES[type] || (!force && (G.phase !== 'aim' || G.aim))) return;
+  G.shotType = type;
+  save.settings.shotType = type;
+  persist(save);
+  for (const b of document.querySelectorAll('#shot-types .st')) {
+    const on = b.dataset.type === type;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  }
+  Sound.tick?.();
+}
+
+for (const b of document.querySelectorAll('#shot-types .st')) {
+  b.addEventListener('click', () => {
+    const was = G.shotType;
+    setShotType(b.dataset.type);
+    if (G.shotType !== was) toast(SHOT_BLURB[G.shotType]);
+  });
+}
+
+const SHOT_BLURB = {
+  curl: '🌀 Curl: bend it round the wall',
+  knuckle: '🦋 Knuckle: no spin, it wobbles in the air (+30)',
+  driven: '⚡ Driven: hard and flat with topspin. Keep it low (+20)',
+  chip: '🪂 Chip: soft and high, drops over the wall (+25)',
+};
+
 function markPending() {
   if (G.mode !== 'daily') return;
   const rec = save.days[G.dayKey] || (save.days[G.dayKey] = { results: [], score: 0, completed: false });
@@ -287,7 +480,8 @@ function markPending() {
 function launchShot(target, power, curl, fromRunUp = false) {
   if (!fromRunUp) snapToStrike(G.kicker);
   const s = { power, curl };
-  const launch = computeLaunch(G.round.ball.x, G.round.ball.z, target, power, curl);
+  const launch = computeLaunch(G.round.ball.x, G.round.ball.z, target, power, curl, G.shotType);
+  launch.gustT0 = G.wxClock;
   const shot = createShot(G.round, launch);
   shot.keeper.x0 = G.keeper.hipX;
   shot.keeper.hipX = G.keeper.hipX;
@@ -359,7 +553,7 @@ function onOutcome(o) {
   G.moodAt = G.time;
   G.run = goal ? G.run + 1 : 0;
   Sound.crowdLevel(Math.min(1, G.run / 4));
-  commentate(commentaryFor(o, { dist: G.round.dist, run: G.run, mode: G.mode }));
+  commentate(commentaryFor(o, { dist: G.round.dist, run: G.run, mode: G.mode, weather: G.round.weather && G.round.weather.id }));
   if (G.mode === 'targets') setKickerMood(G.kicker, o.pts >= 100 ? 'pump' : goal ? null : 'near');
   else setKickerMood(G.kicker, goal ? (o.top ? 'top' : 'goal') : o.kind === 'BLOCKED' ? null : 'near');
   G.excite = goal ? 1 : o.near || o.kind === 'WOODWORK' || o.kind === 'SAVED' ? 0.45 : 0.1;
@@ -389,7 +583,7 @@ function onOutcome(o) {
       G.score += o.pts;
       G.resultTimer = 0.9;
     }
-    reward(applyKick(save, { mode: G.mode, outcome: o }), []);
+    reward(applyKick(save, { weather: G.round.weather && G.round.weather.id, shotType: G.shot && G.shot.launch.type, mode: G.mode, outcome: o }), []);
     persist(save);
   } else if (G.mode === 'daily') {
     G.results.push(entry);
@@ -399,12 +593,43 @@ function onOutcome(o) {
     rec.score = G.score;
     rec.pending = false;
     const dayDone = finishDayIfDone(rec);
-    reward(applyKick(save, {
+    reward(applyKick(save, { weather: G.round.weather && G.round.weather.id, shotType: G.shot && G.shot.launch.type,
       mode: 'daily', outcome: o, kickIndex: G.results.length - 1, dayResults: G.results, dayDone, dayKey: G.dayKey,
     }), dayDone ? checkStreaks(save) : []);
     persist(save);
+  } else if (G.mode === 'training') {
+    const D = G.round.drill;
+    const passed = drillPassed(D, o, G.shot.crossed);
+    if (passed && G.round.target) G.round.target.hit = true;
+    const TS = trainingSave(save);
+    const fresh = passed && !TS.done[D.id];
+    if (passed) TS.done[D.id] = true;
+    showCallout(passed ? 'DRILL PASSED!' : o.label, passed ? '#38f29d' : color, [{ text: passed ? (fresh ? '+50 XP' : 'Nice') : 'Try again' }]);
+    reward(applyKick(save, { mode: 'training', outcome: o, bonusXp: fresh ? 50 : 0 }), []);
+    persist(save);
+    $('actions').hidden = false;
+  } else if (G.mode === 'tour') {
+    const L = G.tourLevel;
+    const T = tourSave(save);
+    const res = starsFor(L, o, G.shot.launch.type, G.shot.crossed);
+    const before = T.stars[L.id] || 0;
+    const gained = Math.max(0, res.stars - before);
+    if (gained) T.stars[L.id] = res.stars;
+    const P = save.progress.stats;
+    P.tourStars = totalStars(save);
+    if (L.i === TOUR.length - 1 && res.stars) P.tourWon = 1;
+    if (o.kind === 'GOAL' || res.stars) {
+      subs.length = 0;
+      subs.push({ text: starStr(res.stars), pts: true });
+      if (gained) subs.push({ text: `+${gained} NEW` });
+      showCallout(o.label, color, subs);
+    }
+    reward(applyKick(save, { weather: G.round.weather && G.round.weather.id, shotType: G.shot.launch.type, mode: 'tour', outcome: o, bonusXp: gained * 50 }), []);
+    G.score += o.pts;
+    persist(save);
+    if (!goal) $('actions').hidden = false;
   } else {
-    reward(applyKick(save, { mode: 'practice', outcome: o }), []);
+    reward(applyKick(save, { weather: G.round.weather && G.round.weather.id, shotType: G.shot && G.shot.launch.type, mode: 'practice', outcome: o }), []);
     G.practiceKicks++;
     if (goal) G.practiceGoals++;
     G.score += o.pts;
@@ -470,6 +695,10 @@ function nextKick() {
     } else {
       setupKick(G.rounds[G.results.length]);
     }
+  } else if (G.mode === 'tour') {
+    nextTourLevel();
+  } else if (G.mode === 'training') {
+    nextDrill();
   } else {
     nextPracticeRound();
   }
@@ -486,7 +715,7 @@ $('btn-replay').addEventListener('click', () => {
   if (G.phase === 'result' && G.rec.length) startReplay();
 });
 $('btn-retry').addEventListener('click', () => {
-  if (G.mode !== 'practice' || G.phase === 'flight' || G.phase === 'runup') return;
+  if (!['practice', 'tour', 'training'].includes(G.mode) || G.phase === 'flight' || G.phase === 'runup') return;
   hideCallout();
   setupKick(G.round);
 });
@@ -689,6 +918,20 @@ function frame(now) {
   const rdt = Math.min(0.05, (now - last) / 1000);
   last = now;
   G.time += rdt;
+  if (G.phase === 'aim' || G.phase === 'runup' || G.phase === 'done') {
+    G.wxClock += rdt;
+    if (G.round.weather && G.round.weather.gust) renderWind(G.round);
+  }
+  const showTypes = G.phase === 'aim' && !G.aim;
+  if (showTypes !== G.typesShown) {
+    G.typesShown = showTypes;
+    $('shot-types').classList.toggle('hide', !showTypes);
+  }
+  const gust = G.round.weather && G.round.weather.gust;
+  if (gust) {
+    const gt = G.shot && G.phase !== 'aim' ? G.shot.t + (G.shot.launch.gustT0 || 0) : G.wxClock;
+    Sound.gust(gustLevel(gust, gt));
+  }
 
   const crouch = G.keeper.anim ? G.keeper.anim.crouch : 0;
   const preKick = G.phase === 'aim' || G.phase === 'done' || G.phase === 'runup';
@@ -739,7 +982,7 @@ function frame(now) {
     renderTimer();
   }
 
-  if (G.phase === 'result' && (G.mode === 'daily' || CHALLENGE(G.mode) || (G.shot && G.shot.outcome.kind === 'GOAL' && !G.replay))) {
+  if (G.phase === 'result' && (G.mode === 'daily' || CHALLENGE(G.mode) || (G.mode !== 'training' && G.shot && G.shot.outcome.kind === 'GOAL' && !G.replay))) {
     G.resultTimer -= rdt;
     if (G.resultTimer <= 0) advance();
   }
@@ -780,12 +1023,13 @@ function frame(now) {
       postFlash: 0,
       crowd,
       time: G.time,
-      theme: look.stadium.id,
+      theme: G.mode === 'tour' ? VENUES[G.tourLevel.venue].theme : look.stadium.id,
       ballStyle: look.ball,
       trailStyle: look.trail,
       kicker: f.kicker,
       kit: look.kit,
       keeperEnv: { time: G.time, shotT: f.t, mood: f.mood, pointSide: 0 },
+      wind: windAt(G.round, f.t + (G.shot.launch.gustT0 || 0)),
     });
     if (done) endReplay();
   } else {
@@ -803,14 +1047,16 @@ function frame(now) {
       postFlash: G.postFlash,
       crowd,
       time: G.time,
-      theme: look.stadium.id,
+      theme: G.mode === 'tour' ? VENUES[G.tourLevel.venue].theme : look.stadium.id,
       ballStyle: look.ball,
       trailStyle: look.trail,
       kicker: kickerView(G.kicker),
       kit: look.kit,
       wallMood: G.mood && G.phase === 'result' ? { mood: G.mood, k: clamp((G.time - G.moodAt - 0.25) * 2.5, 0, 1) } : null,
       keeperEnv: { time: G.time, shotT: shot ? shot.t : 0, mood: G.mood, pointSide },
+      wind: windAt(G.round, shot ? shot.t + (shot.launch.gustT0 || 0) : G.wxClock),
     });
+    if (G.mode === 'training' && G.phase === 'aim' && !G.aim) drawGhost();
   }
   requestAnimationFrame(frame);
 }
@@ -822,12 +1068,71 @@ function emojiFor(r) {
   return EMOJI[r.kind] || EMOJI.MISS;
 }
 
-function windText(r) {
-  if (r.wind.speed < 0.5) return { text: 'Calm', angle: 0 };
+const mph = (v) => Math.round(v * 2.237);
+
+/** The wind readout. In gusts it shows the live wind and the peak. */
+let lastWindText = '';
+function renderWind(r) {
+  const w = windAt(r, G.wxClock);
+  const speed = Math.hypot(w.x, w.z);
+  const g = r.weather && r.weather.gust;
   const c = G.cam;
-  const wr = r.wind.x * c.rx + r.wind.z * c.rz;
-  const wf = r.wind.x * c.fx + r.wind.z * c.fz;
-  return { text: `${Math.round(r.wind.speed * 2.237)} mph`, angle: (Math.atan2(wr, wf) * 180) / Math.PI };
+  const wr = w.x * c.rx + w.z * c.rz;
+  const wf = w.x * c.fx + w.z * c.fz;
+  let text = speed < 0.5 ? 'Calm' : `${mph(speed)} mph`;
+  if (g) {
+    const v = gustVector(r);
+    const lo = Math.hypot(r.wind.x, r.wind.z);
+    const hi = Math.hypot(r.wind.x + v.x, r.wind.z + v.z);
+    text = `${mph(speed)} mph (${mph(Math.min(lo, hi))}–${mph(Math.max(lo, hi))})`;
+  }
+  if (text !== lastWindText) {
+    $('wind-label').textContent = text;
+    lastWindText = text;
+  }
+  $('wind-arrow').style.transform = `rotate(${(Math.atan2(wr, wf) * 180) / Math.PI}deg)`;
+  $('wind-arrow').style.opacity = speed < 0.5 ? '0.35' : '1';
+}
+
+/** Keep the swipe hint just above the banner, however many lines it has. */
+function placeHint() {
+  const top = $('banner').getBoundingClientRect().top;
+  if (top > 0) $('hint').style.bottom = `${Math.round(window.innerHeight - top + 10)}px`;
+}
+
+function renderGoalLine(r) {
+  const el = $('kick-goal');
+  const L = r && r.tour;
+  el.classList.toggle('wrap', !!(r && r.drill));
+  if (r && r.drill) {
+    el.innerHTML = '<b></b> <span></span>';
+    el.querySelector('b').textContent = r.drill.icon;
+    el.querySelector('span').textContent = r.drill.text;
+    return;
+  }
+  if (!L) {
+    el.innerHTML = '';
+    return;
+  }
+  el.innerHTML = `<b>★★★</b> · <span></span>`;
+  el.querySelector('span').textContent = `${L.pts}+ pts · ${L.ch.text}`;
+}
+
+function nextTourLabel() {
+  const next = G.tourLevel && TOUR[G.tourLevel.i + 1];
+  return next && levelUnlocked(save, next) ? 'Next level' : 'Tour map';
+}
+
+function renderWeatherLine(r) {
+  const el = $('kick-weather');
+  const W = r && r.weather && WEATHER[r.weather.id];
+  if (!W || W.id === 'clear') {
+    el.innerHTML = '';
+    return;
+  }
+  el.innerHTML = '<b></b> · <span></span>';
+  el.querySelector('b').textContent = `${W.icon} ${W.name}`;
+  el.querySelector('span').textContent = W.blurb;
 }
 
 function sheetOpen() {
@@ -856,14 +1161,18 @@ function renderHud() {
   }
   $('score-label').textContent = 'PTS';
   const daily = G.mode === 'daily';
-  $('mode-title').textContent = daily ? `Daily #${dayNumber(G.dayKey)}` : 'Practice';
+  const tour = G.mode === 'tour' && G.tourLevel;
+  const train = G.mode === 'training';
+  $('mode-title').textContent = daily ? `Daily #${dayNumber(G.dayKey)}` : tour ? 'World Tour' : train ? 'Training' : 'Practice';
   $('mode-sub').textContent = daily
     ? `New kicks in ${formatCountdown(msUntilNextDay())}`
-    : `${G.practiceGoals}/${G.practiceKicks} scored`;
+    : tour ? `${VENUES[tour.venue].name} · ${totalStars(save)}★`
+      : train ? `Drill ${G.drillIndex + 1} of ${DRILLS.length}`
+        : `${G.practiceGoals}/${G.practiceKicks} scored`;
   $('score').textContent = String(G.score);
 
   const dots = $('dots');
-  dots.classList.toggle('practice', !daily);
+  dots.classList.toggle('practice', !daily && G.mode !== 'training');
   if (daily) {
     dots.innerHTML = '';
     for (let i = 0; i < DAILY_KICKS; i++) {
@@ -873,28 +1182,42 @@ function renderHud() {
       if (!r && i === G.results.length && G.phase !== 'done') s.className = 'now';
       dots.appendChild(s);
     }
+  } else if (train) {
+    const done = trainingSave(save).done;
+    dots.innerHTML = '';
+    DRILLS.forEach((D, i) => {
+      const s = document.createElement('span');
+      s.textContent = done[D.id] ? '✓' : D.icon;
+      if (i === G.drillIndex) s.className = 'now';
+      dots.appendChild(s);
+    });
+  } else if (tour) {
+    dots.innerHTML = `<span class="tour-stars">${starStr(tourSave(save).stars[tour.id] || 0)}</span>`;
   } else {
     dots.innerHTML = `<span>Kick ${G.practiceKicks + (G.phase === 'result' ? 0 : 1)}</span>`;
   }
 
   const r = G.round;
   if (r) {
-    $('kick-tag').textContent = daily ? `KICK ${Math.min(G.results.length + 1, DAILY_KICKS)}/${DAILY_KICKS}` : 'PRACTICE';
+    $('kick-tag').textContent = daily ? `KICK ${Math.min(G.results.length + 1, DAILY_KICKS)}/${DAILY_KICKS}` : tour ? `TOUR ${tour.venue + 1}-${tour.num}` : train ? `DRILL ${G.drillIndex + 1}/${DRILLS.length}` : 'PRACTICE';
     $('kick-title').textContent = r.title;
     $('kick-dist').textContent = `${Math.round(r.dist)} m`;
-    const w = windText(r);
-    $('wind-label').textContent = w.text;
-    $('wind-arrow').style.transform = `rotate(${w.angle}deg)`;
-    $('wind-arrow').style.opacity = r.wind.speed < 0.5 ? '0.35' : '1';
+    renderWind(r);
     const n = r.wall.players.length;
     $('kick-wall').textContent = n ? `${n}-man wall` : 'No wall';
   }
   renderKeeperLine(r);
+  renderWeatherLine(r);
+  renderGoalLine(r);
+  placeHint();
   $('hint-text').textContent = finePointer
     ? 'Drag from the ball toward the goal. Flick fast for power'
     : 'Swipe from the ball toward the goal';
-  $('btn-retry').hidden = G.mode !== 'practice';
-  $('btn-replay').hidden = G.mode !== 'practice';
+  const solo = ['practice', 'tour', 'training'].includes(G.mode);
+  $('btn-retry').hidden = !solo;
+  $('btn-replay').hidden = !solo;
+  $('btn-next').textContent = G.mode === 'tour' ? nextTourLabel()
+    : train ? (G.drillIndex + 1 < DRILLS.length ? 'Next drill' : 'Finish') : 'Next kick';
 }
 
 function renderKeeperLine(r) {
@@ -930,13 +1253,13 @@ function renderChallengeHud() {
     $('kick-tag').textContent = keeper ? 'SUDDEN DEATH' : 'TARGETS';
     $('kick-title').textContent = keeper ? `Keeper rating ${Math.round(r.keeper.agility * 100)}` : 'Hit the target';
     $('kick-dist').textContent = `${Math.round(r.dist)} m`;
-    const w = windText(r);
-    $('wind-label').textContent = w.text;
-    $('wind-arrow').style.transform = `rotate(${w.angle}deg)`;
-    $('wind-arrow').style.opacity = r.wind.speed < 0.5 ? '0.35' : '1';
+    renderWind(r);
     $('kick-wall').textContent = keeper ? 'No wall' : 'Empty net';
   }
   renderKeeperLine(r);
+  renderWeatherLine(r);
+  renderGoalLine(r);
+  placeHint();
   $('btn-retry').hidden = true;
   $('btn-replay').hidden = true;
 }
@@ -1016,12 +1339,12 @@ function toast(msg) {
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+  toastTimer = setTimeout(() => t.classList.remove('show'), Math.max(1800, msg.length * 55));
 }
 
 // ---------------------------------------------------------------- sheets
 
-const SHEETS = ['menu', 'card', 'howto', 'stats', 'achs', 'locker', 'share', 'over'];
+const SHEETS = ['menu', 'card', 'howto', 'stats', 'achs', 'locker', 'share', 'over', 'tour'];
 
 function openSheet(id) {
   for (const s of SHEETS) $(s).hidden = s !== id;
@@ -1042,7 +1365,11 @@ document.querySelectorAll('.backdrop').forEach((b) => {
 });
 
 function openMenu() {
-  for (const m of ['daily', 'practice', 'keeper', 'targets']) $(`mode-${m}`).classList.toggle('on', G.mode === m);
+  for (const m of ['daily', 'practice', 'keeper', 'targets', 'tour', 'training']) $(`mode-${m}`).classList.toggle('on', G.mode === m);
+  const td = Object.keys(trainingSave(save).done).length;
+  $('best-training').textContent = td ? `${td} of ${DRILLS.length} drills done` : 'Five quick drills';
+  const ts = totalStars(save);
+  $('best-tour').textContent = ts ? `${ts} of ${TOUR.length * 3} stars` : '30 hand-made free kicks across six venues';
   const P = save.progress.stats;
   $('best-keeper').textContent = P.keeperBest ? `Sudden death · best ${P.keeperBest}` : 'Sudden death, no wall';
   $('best-targets').textContent = P.targetsBest ? `60 seconds · best ${P.targetsBest}` : '60 seconds, empty net';
@@ -1099,6 +1426,17 @@ for (const m of ['keeper', 'targets']) {
     loadChallenge(m);
   });
 }
+$('mode-tour').addEventListener('click', openTour);
+function startTraining() {
+  if (!canSwitch()) return;
+  closeSheets();
+  hideCallout();
+  const done = trainingSave(save).done;
+  const first = DRILLS.findIndex((D) => !done[D.id]);
+  loadTraining(first < 0 ? 0 : first);
+}
+$('mode-training').addEventListener('click', startTraining);
+$('btn-train').addEventListener('click', startTraining);
 $('btn-again').addEventListener('click', () => {
   closeSheets();
   loadChallenge(G.mode);
@@ -1178,8 +1516,9 @@ function shareText() {
   const goals = results.filter((r) => r.kind === 'GOAL').length;
   const streak = currentStreak(save, G.dayKey);
   const url = `${location.origin}${location.pathname}`;
+  const wx = WEATHER[dailyWeather(G.dayKey).id];
   return [
-    `Daily Free Kick #${dayNumber(G.dayKey)}`,
+    `Daily Free Kick #${dayNumber(G.dayKey)}${wx.id === 'clear' ? '' : ` ${wx.icon}`}`,
     results.map(emojiFor).join(''),
     `${rec ? rec.score : 0} pts · ${goals}/${DAILY_KICKS} goals${streak > 1 ? ` · 🔥${streak}` : ''}`,
     url,
@@ -1213,6 +1552,8 @@ function dailyCardOpts() {
   if (streak > 1) chips.push(`🔥 ${streak} days`);
   const wk = weekSummary(save, G.dayKey);
   if (wk.done > 1) chips.push(`${wk.medal ? wk.medal.icon : '🏆'} ${wk.total} this week`);
+  const wx = WEATHER[dailyWeather(G.dayKey).id];
+  if (wx.id !== 'clear') chips.push(`${wx.icon} ${wx.name}`);
   const date = new Date(`${G.dayKey}T12:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   return {
     eyebrow: `Daily Free Kick · ${date}`,
@@ -1272,7 +1613,9 @@ window.addEventListener('keydown', (e) => {
     if (G.phase === 'replay') endReplay(true);
     else advance();
   }
-  if ((e.key === 'r' || e.key === 'R') && G.mode === 'practice' && G.phase === 'result') {
+  const typeKey = { 1: 'curl', 2: 'knuckle', 3: 'driven', 4: 'chip' }[e.key];
+  if (typeKey && !sheetOpen()) setShotType(typeKey);
+  if ((e.key === 'r' || e.key === 'R') && ['practice', 'tour', 'training'].includes(G.mode) && G.phase === 'result') {
     hideCallout();
     setupKick(G.round);
   }
@@ -1293,12 +1636,19 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------------------------------------------------------------- boot
 
+setShotType(save.settings.shotType || 'curl');
 loadDaily();
 if (!save.seenTutorial) openSheet('howto');
 else if (G.phase === 'done') openCard();
 requestAnimationFrame(frame);
 
 // Exposed for automated tests only.
-window.__dfk = { G, launchShot, runUp, Sound };
+window.__dfk = {
+  G, launchShot, runUp, setupKick, Sound,
+  ghost: () => {
+    const g = ghostGeom();
+    return g && { pts: Array.from({ length: 13 }, (_, i) => g.at(i / 12)), dur: g.dur };
+  },
+};
 
 initPWA({ onInstalled: () => notify('📲 Installed. Find Daily Free Kick on your home screen') });

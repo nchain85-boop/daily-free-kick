@@ -276,9 +276,18 @@ export function keeperFigure(k, env) {
     pose = env.mood === 'happy' ? POSES.cheer : env.mood === 'sad' ? POSES.slump : POSES.ready;
   } else if (k.phase === 'dive' || k.phase === 'done') {
     const u = clamp((env.shotT - k.diveStart) / k.diveDur, 0, 1);
-    let target = Math.abs(k.to ? k.to.theta : k.theta) < 0.35 ? POSES.block : POSES.dive;
-    if (k.theta < 0 && target === POSES.dive) target = mirror(target);
-    pose = blend(POSES.set, target, Math.min(1, u * 1.7));
+    const sm = (x) => x * x * (3 - 2 * x);
+    if (Math.abs(k.to ? k.to.theta : k.theta) < 0.35) {
+      pose = blend(POSES.set, POSES.block, Math.min(1, u * 1.7));
+    } else {
+      // Push off, tuck the top knee in flight, then stretch out full length.
+      const P1 = 0.1;
+      const P2 = 0.5;
+      if (u < P1) pose = blend(POSES.set, POSES.push, sm(u / P1));
+      else if (u < P2) pose = blend(POSES.push, POSES.diveMid, sm((u - P1) / (P2 - P1)));
+      else pose = blend(POSES.diveMid, POSES.dive, sm(Math.min(1, (u - P2) / 0.4)));
+      if ((k.to ? k.to.theta : k.theta) < 0) pose = mirror(pose);
+    }
   } else if (k.phase === 'track' || k.phase === 'watch') {
     const s = Math.sin(A.leg);
     pose = nudge(POSES.set, {

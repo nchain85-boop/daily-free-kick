@@ -359,6 +359,7 @@ function drawStands(ctx, cam, crowd) {
   boardTex ||= makeBoard();
   const ex = crowd ? crowd.excite : 0;
   const time = crowd ? crowd.time : 0;
+  const cele = crowd ? crowd.cele || 0 : 0;
 
   // Running track / apron between the pitch and the stands.
   fillPoly(ctx, cam, [[-SIDE, 0, BACK], [SIDE, 0, BACK], [SIDE, 0, -6], [-SIDE, 0, -6]], T.track);
@@ -406,6 +407,7 @@ function drawStands(ctx, cam, crowd) {
         texturedPlane(ctx, cam, crowdTex, ax, az, bx, bz, y0 + hop, y1 + hop, 1, t0, t1, tier ? 0 : 0.5, tier ? 0.5 : 1);
       }
     }
+    if (st.main && cele > 0) drawFanFlags(ctx, cam, time, cele);
     // Ad ring between the tiers, and LED boards at pitch level.
     texturedPlane(ctx, cam, boardTex, st.a[0], st.a[1], st.b[0], st.b[1], 7.3, 8.1, 60, 0, 1, 0, 1, 10);
     // Roof: fascia with a row of lights, then the underside.
@@ -438,6 +440,7 @@ function drawStands(ctx, cam, crowd) {
   }
   for (let i = flashes.length - 1; i >= 0; i--) if (flashes[i].life <= 0) flashes.splice(i, 1);
 
+  if (cele > 0.4) drawPyro(ctx, cam, time, (cele - 0.4) / 0.6);
   // Pitch-side LED boards: behind the goal and down both touchlines.
   texturedPlane(ctx, cam, boardTex, -30, -4.5, 30, -4.5, 0, 0.9, 48, 0, 1, 0, 1, 6);
   texturedPlane(ctx, cam, boardTex, 37, -4, 37, 108, 0, 0.9, 96, 0, 1, 0, 1, 12);
@@ -824,6 +827,77 @@ function drawAim(ctx, cam, aim, ballScreen) {
     ctx.arc(ballScreen.x, ballScreen.y, r, -Math.PI / 2, -Math.PI / 2 + pw * Math.PI * 2);
     ctx.stroke();
   }
+}
+
+const FLAG_COLS = [['#38f29d', '#f8fafc'], ['#fbbf24', '#0b1720'], ['#38bdf8', '#f8fafc'], ['#fb7185', '#fbbf24'], ['#a78bfa', '#f8fafc']];
+
+/** Fans waving flags in the stand behind the goal after a goal. */
+function drawFanFlags(ctx, cam, time, k) {
+  const z = BACK + 0.4;
+  ctx.globalAlpha = Math.min(1, k * 2.5);
+  for (let i = 0; i < 34; i++) {
+    const x = -39 + i * 2.35 + ((i * 37) % 7) * 0.25;
+    const y0 = 1.2 + ((i * 53) % 4) * 0.7 + (i % 3 === 2 ? 7 : 0);
+    const sway = Math.sin(time * 5.5 + i * 1.7);
+    const base = project(cam, x, y0, z);
+    const top = project(cam, x + sway * 0.4, y0 + 1.9, z);
+    if (!base || !top) continue;
+    const w = 1.5 * top.s;
+    const h = 0.9 * top.s;
+    const dir = sway > 0 ? 1 : -1;
+    const [c0, c1] = FLAG_COLS[i % FLAG_COLS.length];
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = Math.max(0.8, 0.06 * top.s);
+    ctx.beginPath();
+    ctx.moveTo(base.x, base.y);
+    ctx.lineTo(top.x, top.y);
+    ctx.stroke();
+    const wave = Math.sin(time * 11 + i) * h * 0.25;
+    ctx.fillStyle = c0;
+    ctx.beginPath();
+    ctx.moveTo(top.x, top.y);
+    ctx.quadraticCurveTo(top.x + dir * w * 0.5, top.y - wave, top.x + dir * w, top.y + wave * 0.6);
+    ctx.lineTo(top.x + dir * w, top.y + h + wave * 0.6);
+    ctx.quadraticCurveTo(top.x + dir * w * 0.5, top.y + h - wave, top.x, top.y + h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = c1;
+    ctx.fillRect(top.x + (dir > 0 ? w * 0.38 : -w * 0.62), top.y + h * 0.05 - wave * 0.4, w * 0.24, h * 0.9);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** Flame jets on the apron behind the goal. */
+function drawPyro(ctx, cam, time, k) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const x of [-8.5, -5.4, 5.4, 8.5]) {
+    const base = project(cam, x, 0.6, -6);
+    if (!base) continue;
+    const flick = 0.8 + 0.2 * Math.sin(time * 31 + x) + 0.1 * Math.sin(time * 17 + x * 3);
+    const hM = 5.5 * k * flick;
+    const top = project(cam, x, 0.6 + hM, -6);
+    if (!top) continue;
+    const w = 1.1 * base.s * (0.7 + 0.3 * k);
+    const g = ctx.createLinearGradient(0, base.y, 0, top.y);
+    g.addColorStop(0, 'rgba(255, 250, 220, 0.95)');
+    g.addColorStop(0.25, 'rgba(255, 190, 60, 0.85)');
+    g.addColorStop(0.7, 'rgba(255, 90, 20, 0.5)');
+    g.addColorStop(1, 'rgba(255, 60, 0, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(base.x - w, base.y);
+    ctx.quadraticCurveTo(base.x - w * 1.3, (base.y + top.y) / 2, top.x, top.y);
+    ctx.quadraticCurveTo(base.x + w * 1.3, (base.y + top.y) / 2, base.x + w, base.y);
+    ctx.closePath();
+    ctx.fill();
+    const glow = ctx.createRadialGradient(base.x, base.y, 0, base.x, base.y, w * 6);
+    glow.addColorStop(0, `rgba(255, 160, 60, ${0.35 * k})`);
+    glow.addColorStop(1, 'rgba(255, 160, 60, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(base.x - w * 6, base.y - w * 6, w * 12, w * 12);
+  }
+  ctx.restore();
 }
 
 function drawParticles(ctx, particles) {

@@ -51,6 +51,8 @@ const G = {
   aim: null,
   particles: [],
   time: 0,
+  goalAt: -99,
+  introAt: -99,
   acc: 0,
   timeScale: 1,
   hitStop: 0,
@@ -325,6 +327,10 @@ function setupKick(round) {
   }
   G.round = round;
   G.cam = makeCamera(round, W, H);
+  // A short fade up and push-in to open each kick.
+  G.cam.zoom = 0.965;
+  G.introAt = G.time;
+  G.goalAt = -99;
   G.keeper = createKeeper(round);
   G.kicker = createKicker(round);
   G.ball = makeBall(round.ball.x, round.ball.z);
@@ -558,6 +564,7 @@ function onOutcome(o) {
   else setKickerMood(G.kicker, goal ? (o.top ? 'top' : 'goal') : o.kind === 'BLOCKED' ? null : 'near');
   G.excite = goal ? 1 : o.near || o.kind === 'WOODWORK' || o.kind === 'SAVED' ? 0.45 : 0.1;
   if (goal) {
+    G.goalAt = G.time;
     G.cam.zoom = 1.05;
     Sound.goal(o.top);
     vibrate([20, 40, 60], save.settings.haptics);
@@ -852,6 +859,22 @@ function kickFx(power) {
   G.excite = Math.max(G.excite, 0.15);
 }
 
+/** Grass and dust kicked up where the keeper lands. Cosmetic only. */
+function landPuff(x) {
+  const p = project(G.cam, x, 0, KEEPER_Z);
+  if (!p) return;
+  const s = Math.max(0.5, p.s / 40);
+  for (let i = 0; i < 14; i++) {
+    const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.6;
+    const sp = (40 + Math.random() * 90) * s;
+    G.particles.push({
+      x: p.x + (Math.random() - 0.5) * 30 * s, y: p.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+      rot: Math.random() * 6, vr: (Math.random() - 0.5) * 10, size: (2 + Math.random() * 2.5) * s,
+      color: Math.random() < 0.6 ? '#2f8f4e' : '#8b7355', life: 0.45 + Math.random() * 0.3, max: 0.75, g: 500 * s,
+    });
+  }
+}
+
 function burstConfetti() {
   const c = G.shot && G.shot.crossed;
   const p = c ? project(G.cam, c.x, c.y, 0) : { x: W / 2, y: H * 0.35 };
@@ -965,6 +988,10 @@ function frame(now) {
       dt: rdt * G.timeScale, time: G.time, aiming: false, mood: G.mood,
       settled: !!shot.outcome || G.ball.z < KEEPER_Z - 0.3,
     });
+    if (G.phase !== 'replay' && G.keeper.anim && G.keeper.anim.state === 'down' && !G.keeper.puffed) {
+      G.keeper.puffed = true;
+      landPuff(G.keeper.hipX + Math.sign(G.keeper.theta) * 0.4);
+    }
     if (G.phase !== 'replay') record();
     // Camera follows the ball a little.
     const travelled = G.round.ball.z - G.ball.z;
@@ -1005,7 +1032,7 @@ function frame(now) {
   }
   G.particles = G.particles.filter((p) => p.life > 0);
 
-  const crowd = { excite: G.excite, time: G.time };
+  const crowd = { excite: G.excite, time: G.time, cele: G.phase === 'result' ? clamp(1 - (G.time - G.goalAt) / 4.5, 0, 1) : 0 };
   const pointSide = G.round.wall.players.length ? G.round.wall.side : 0;
   if (G.phase === 'replay') {
     const { f, trail, done } = replayFrame(rdt);
@@ -1057,6 +1084,11 @@ function frame(now) {
       wind: windAt(G.round, shot ? shot.t + (shot.launch.gustT0 || 0) : G.wxClock),
     });
     if (G.mode === 'training' && G.phase === 'aim' && !G.aim) drawGhost();
+    const fade = 1 - (G.time - G.introAt) / 0.35;
+    if (fade > 0) {
+      ctx.fillStyle = `rgba(3, 8, 12, ${(fade * fade * 0.85).toFixed(3)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
   }
   requestAnimationFrame(frame);
 }

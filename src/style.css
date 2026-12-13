@@ -344,7 +344,36 @@ button {
   font-weight: 900;
   letter-spacing: 0.02em;
   white-space: nowrap;
-  text-shadow: 0 6px 30px rgba(0, 0, 0, 0.7), 0 0 2px rgba(0, 0, 0, 0.8);
+  font-style: italic;
+  -webkit-text-stroke: 0.07em rgba(4, 10, 16, 0.85);
+  paint-order: stroke fill;
+  text-shadow: 0 6px 30px rgba(0, 0, 0, 0.6);
+}
+
+.callout.show .big {
+  animation: callout-stamp 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+@keyframes callout-stamp {
+  0% { transform: scale(1.6); filter: blur(4px); opacity: 0; }
+  60% { filter: none; opacity: 1; }
+  100% { transform: none; }
+}
+
+.callout .sub span {
+  animation: chip-in 0.3s cubic-bezier(0.2, 1.4, 0.4, 1) backwards;
+}
+.callout .sub span:nth-child(2) { animation-delay: 0.08s; }
+.callout .sub span:nth-child(3) { animation-delay: 0.16s; }
+.callout .sub span:nth-child(4) { animation-delay: 0.24s; }
+.callout .sub span:nth-child(n + 5) { animation-delay: 0.32s; }
+
+@keyframes chip-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.8); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .callout.show .big, .callout .sub span { animation: none; }
 }
 
 .callout .sub {
@@ -413,6 +442,28 @@ button {
 
 .btn.ghost {
   background: rgba(255, 255, 255, 0.06);
+}
+
+/* After-kick buttons sit over the bright pitch: darker glass, and they rise in. */
+.actions .btn {
+  animation: btn-rise 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
+}
+.actions .btn:nth-child(2) { animation-delay: 0.05s; }
+.actions .btn:nth-child(3) { animation-delay: 0.1s; }
+.actions .btn.ghost {
+  background: rgba(8, 15, 24, 0.62);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+.actions .btn.primary {
+  box-shadow: 0 10px 30px rgba(5, 150, 105, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+@keyframes btn-rise {
+  from { opacity: 0; transform: translateY(14px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .actions .btn { animation: none; }
 }
 
 /* ---------- Sheets ---------- */

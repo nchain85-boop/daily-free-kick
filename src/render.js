@@ -153,34 +153,57 @@ function makeCrowd() {
 }
 
 function makeBoard() {
+  // One LED panel run. Tiled along each board so the lettering keeps its shape.
+  const W = 1024;
+  const H = 96;
   const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 64;
+  c.width = W;
+  c.height = H;
   const g = c.getContext('2d');
-  g.fillStyle = '#04241c';
-  g.fillRect(0, 0, 1024, 64);
-  g.font = '800 34px system-ui, -apple-system, "Segoe UI", sans-serif';
+  const bg = g.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#0a3328');
+  bg.addColorStop(0.5, '#04241c');
+  bg.addColorStop(1, '#021612');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, W, H);
+  g.font = '800 52px system-ui, -apple-system, "Segoe UI", sans-serif';
   g.textBaseline = 'middle';
   const words = ['DAILY FREE KICK', '•', 'TOP BINS', '•', 'BEND IT', '•'];
-  let x = 12;
-  let i = 0;
-  while (x < 1024) {
-    const w = words[i % words.length];
-    g.fillStyle = w === '•' ? '#fbbf24' : i % 4 === 0 ? '#38f29d' : '#e2e8f0';
-    g.fillText(w, x, 34);
-    x += g.measureText(w).width + 22;
-    i++;
-  }
+  const gap = 36;
+  const widths = words.map((w) => g.measureText(w).width);
+  const total = widths.reduce((s, w) => s + w + gap, 0);
+  const sx = W / total; // squeeze one full run into the tile so it repeats seamlessly
+  let x = gap / 2;
+  words.forEach((w, i) => {
+    const col = w === '•' ? '#fbbf24' : i === 0 ? '#38f29d' : '#e8f0f7';
+    g.save();
+    g.translate(x * sx, H / 2 + 2);
+    g.scale(sx, 1);
+    g.shadowColor = col;
+    g.shadowBlur = 14;
+    g.fillStyle = col;
+    g.fillText(w, 0, 0);
+    g.shadowBlur = 0;
+    g.fillText(w, 0, 0);
+    g.restore();
+    x += widths[i] + gap;
+  });
+  // LED pixel grid and panel seams.
+  g.fillStyle = 'rgba(0, 0, 0, 0.28)';
+  for (let y = 0; y < H; y += 4) g.fillRect(0, y, W, 1);
+  for (let px = 0; px < W; px += 4) g.fillRect(px, 0, 1, H);
+  g.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  for (let px = 0; px < W; px += 128) g.fillRect(px, 0, 2, H);
+  // Top highlight and bottom lip.
+  g.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  g.fillRect(0, 0, W, 3);
+  g.fillStyle = 'rgba(0, 0, 0, 0.6)';
+  g.fillRect(0, H - 5, W, 5);
   return c;
 }
 
-/** Draw a texture across a vertical world rectangle in strips (cheap perspective). */
-function texturedWall(ctx, cam, tex, x0, x1, y0, y1, z, strips, u0 = 0, u1 = 1, v0 = 0, v1 = 1) {
-  texturedPlane(ctx, cam, tex, x0, z, x1, z, y0, y1, strips, u0, u1, v0, v1);
-}
-
 /** Texture on a vertical plane from (ax, az) to (bx, bz), drawn in strips. */
-function texturedPlane(ctx, cam, tex, ax, az, bx, bz, y0, y1, strips, u0 = 0, u1 = 1, v0 = 0, v1 = 1) {
+function texturedPlane(ctx, cam, tex, ax, az, bx, bz, y0, y1, strips, u0 = 0, u1 = 1, v0 = 0, v1 = 1, reps = 1) {
   for (let i = 0; i < strips; i++) {
     const t0 = i / strips;
     const t1 = (i + 1) / strips;
@@ -192,8 +215,10 @@ function texturedPlane(ctx, cam, tex, ax, az, bx, bz, y0, y1, strips, u0 = 0, u1
     const tr = project(cam, pb[0], y1, pb[1]);
     if (!tl || !br || !bl || !tr) continue;
     if (tr.x < tl.x) continue; // seen from behind
-    const sx = tex.width * (u0 + ((u1 - u0) * i) / strips);
-    const sw = (tex.width * (u1 - u0)) / strips;
+    const per = strips / reps;
+    const k = i % per;
+    const sx = tex.width * (u0 + ((u1 - u0) * k) / per);
+    const sw = (tex.width * (u1 - u0)) / per;
     const sy = tex.height * v0;
     const sh = tex.height * (v1 - v0);
     const left = Math.min(tl.x, bl.x);
@@ -286,6 +311,20 @@ function drawPitch(ctx, cam) {
     arc.push([Math.sin(a) * 9.15, 0, 11 + Math.cos(a) * 9.15]);
   }
   for (let i = 0; i < arc.length - 1; i++) worldLine(ctx, cam, arc[i], arc[i + 1], w, L, 1);
+  // A soft pool of light over the box, so the action area reads brighter.
+  const pool = project(cam, 0, 0, 9);
+  if (pool && !cam.free) {
+    const pr = Math.min(cam.W * 1.4, 26 * pool.s);
+    ctx.save();
+    ctx.translate(pool.x, pool.y);
+    ctx.scale(1, 0.42);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, pr);
+    g.addColorStop(0, 'rgba(255, 255, 240, 0.09)');
+    g.addColorStop(1, 'rgba(255, 255, 240, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(-pr, -pr, pr * 2, pr * 2);
+    ctx.restore();
+  }
 }
 
 const flashes = [];
@@ -368,7 +407,7 @@ function drawStands(ctx, cam, crowd) {
       }
     }
     // Ad ring between the tiers, and LED boards at pitch level.
-    texturedPlane(ctx, cam, boardTex, st.a[0], st.a[1], st.b[0], st.b[1], 7.3, 8.1, 30);
+    texturedPlane(ctx, cam, boardTex, st.a[0], st.a[1], st.b[0], st.b[1], 7.3, 8.1, 60, 0, 1, 0, 1, 10);
     // Roof: fascia with a row of lights, then the underside.
     fillPoly(ctx, cam, standQuad(st, 14.6, 16.2), '#05090d');
     const [ax, az] = st.a;
@@ -400,9 +439,9 @@ function drawStands(ctx, cam, crowd) {
   for (let i = flashes.length - 1; i >= 0; i--) if (flashes[i].life <= 0) flashes.splice(i, 1);
 
   // Pitch-side LED boards: behind the goal and down both touchlines.
-  texturedWall(ctx, cam, boardTex, -30, 30, 0, 0.9, -4.5, 30);
-  texturedPlane(ctx, cam, boardTex, 37, -4, 37, 108, 0, 0.9, 40);
-  texturedPlane(ctx, cam, boardTex, -37, 108, -37, -4, 0, 0.9, 40);
+  texturedPlane(ctx, cam, boardTex, -30, -4.5, 30, -4.5, 0, 0.9, 48, 0, 1, 0, 1, 6);
+  texturedPlane(ctx, cam, boardTex, 37, -4, 37, 108, 0, 0.9, 96, 0, 1, 0, 1, 12);
+  texturedPlane(ctx, cam, boardTex, -37, 108, -37, -4, 0, 0.9, 96, 0, 1, 0, 1, 12);
 }
 
 function netDisp(net, t, x, y, z) {
@@ -613,21 +652,31 @@ function drawDefender(ctx, cam, p, i, jy, look, view) {
 function drawBall(ctx, cam, b, trail, style, trailStyle) {
   const cols = trailStyle ? trailStyle.colors : ['#38f29d'];
   if (trail && trail.length > 1) {
-    for (let i = 1; i < trail.length; i++) {
-      const a = project(cam, trail[i - 1].x, trail[i - 1].y, trail[i - 1].z);
-      const c = project(cam, trail[i].x, trail[i].y, trail[i].z);
-      if (!a || !c) continue;
-      const t = i / trail.length;
-      const ci = t * (cols.length - 1);
-      const c0 = cols[Math.floor(ci)];
-      const c1 = cols[Math.min(cols.length - 1, Math.floor(ci) + 1)];
-      ctx.strokeStyle = rgba(mixHex(c0, c1, ci - Math.floor(ci)), t * 0.55);
-      ctx.lineWidth = Math.max(1, BALL_R * c.s * 1.4 * t);
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(c.x, c.y);
-      ctx.stroke();
+    // Soft glow underneath, then a bright tapering core.
+    ctx.lineCap = 'round';
+    for (const pass of [0, 1]) {
+      for (let i = 1; i < trail.length; i++) {
+        const a = project(cam, trail[i - 1].x, trail[i - 1].y, trail[i - 1].z);
+        const c = project(cam, trail[i].x, trail[i].y, trail[i].z);
+        if (!a || !c) continue;
+        const t = i / trail.length;
+        const ci = t * (cols.length - 1);
+        const c0 = cols[Math.floor(ci)];
+        const c1 = cols[Math.min(cols.length - 1, Math.floor(ci) + 1)];
+        const col = mixHex(c0, c1, ci - Math.floor(ci));
+        const w = BALL_R * c.s * t;
+        if (pass === 0) {
+          ctx.strokeStyle = rgba(col, t * t * 0.22);
+          ctx.lineWidth = Math.max(2, w * 3.2);
+        } else {
+          ctx.strokeStyle = rgba(mixHex(col, '#ffffff', t * 0.45), t * 0.7);
+          ctx.lineWidth = Math.max(1, w * 1.1);
+        }
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(c.x, c.y);
+        ctx.stroke();
+      }
     }
   }
   const p = project(cam, b.x, b.y, b.z);
@@ -693,6 +742,17 @@ function drawBall(ctx, cam, b, trail, style, trailStyle) {
   ctx.beginPath();
   ctx.arc(p.x, p.y, r - ctx.lineWidth / 2, 0, Math.PI * 2);
   ctx.stroke();
+  // Specular glint and a soft sheen on the lit side.
+  if (r > 3) {
+    const sh = ctx.createRadialGradient(p.x - r * 0.38, p.y - r * 0.42, 0, p.x - r * 0.38, p.y - r * 0.42, r * 0.7);
+    sh.addColorStop(0, 'rgba(255, 255, 255, 0.75)');
+    sh.addColorStop(0.25, 'rgba(255, 255, 255, 0.22)');
+    sh.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sh;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 function pentagon(ctx, x, y, r, rot) {

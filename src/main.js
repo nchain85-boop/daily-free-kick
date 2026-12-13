@@ -1645,6 +1645,7 @@ requestAnimationFrame(frame);
 // Exposed for automated tests only.
 window.__dfk = {
   G, launchShot, runUp, setupKick, Sound,
+  setTheme: (id) => { look = { ...look, stadium: { ...look.stadium, id } }; },
   ghost: () => {
     const g = ghostGeom();
     return g && { pts: Array.from({ length: 13 }, (_, i) => g.at(i / 12)), dur: g.dur };
